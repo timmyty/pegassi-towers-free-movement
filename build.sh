@@ -1,0 +1,5 @@
+#!/bin/sh
+# Builds freemove.asi with MinGW-w64 (Linux, WSL or MSYS2).
+set -e
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o freemove.asi src/freemove.cpp -lwinmm
+echo "built freemove.asi"
