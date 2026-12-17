@@ -1,6 +1,6 @@
 # Sprint, Jump, Mantle in Pegassi Towers Residence safehouse
 
-Version 1.0.0 · single-player GTA VI mod · MIT licensed
+Version 1.1.2 · single-player GTA VI mod · MIT licensed
 
 In the Pegassi Towers Residence safehouse the game normally blocks sprinting, jumping and
 mantling. This mod lifts those limits so you move the same way you do on the street:
@@ -8,6 +8,8 @@ mantling. This mod lifts those limits so you move the same way you do on the str
 - **Sprint** (stamina drains as normal) in the lobby and the penthouse
 - **Jump**, including off the balconies
 - **Mantle** / climb over countertops and the shorter balcony railings
+- **Weapons, body armor and parachute**: the weapon wheel and the gear Show options work in
+  your home tower too (can be turned off with `Weapons = 0`)
 
 It covers both Pegassi Towers: your home tower (lobby and penthouse) and the south tower.
 Everywhere else the game is unchanged.
@@ -38,13 +40,23 @@ To uninstall, delete `freemove.asi`, `freemove.ini` and `freemove.log`.
 
 The key can be changed in `freemove.ini` (`ToggleKey`).
 
+## Settings (`freemove.ini`)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | 1 | Mod on at start |
+| `ToggleKey` | 0x75 (F6) | On/off key |
+| `Settings` | mask | `mask` lifts only the movement limits; `street` copies the street's whole movement settings (1.0 behaviour) |
+| `Weapons` | 1 | Also allow weapons, body armor and parachute in the zones |
+| `Notifications` | 1 | On-screen messages |
+
 ## Adding another building
 
 The mod only acts inside the zone boxes in `freemove.ini`:
 
 ```ini
 [Zones]
-Zone1 = -45 -1015 -5 60 -880 300 ; Pegassi Towers (home)
+Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Towers (home)
 Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Towers (south)
 ```
 
@@ -70,18 +82,33 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o freemove.asi src/fre
 
 Inside a zone the mod, for your character only:
 
-- gives the movement-settings record street values (the record the game rebuilds every frame
-  from placed map volumes)
+- clears the movement-limit bits of the movement-settings record (the record the game rebuilds
+  every frame from placed map volumes) and the motion flags mirrored from it
+- with `Weapons = 1`, hides the home tower's movement-rule volumes (component type 0x8C) from the
+  game's volume lookup, which also lifts its no-weapons and no-gear rules
 - keeps the street movement profile and the street locomotion tuning (the tower's own tuning
   caps the move speed below sprint)
 - opens the game's "inside an interior" checks for sprint, jump and mantle
 - hides the penthouse map zones (component type 0xA3) that cap sprint
+- clears a scripted walk-speed cap if one is set
 
-It changes nothing on disk and nothing outside the zones, and every hook checks the game's
-bytes first. The comments at the top of `src/freemove.cpp` record each step and the game
+It changes nothing on disk and nothing outside the zones. Every hook checks the game's bytes
+first, leaves a site alone if it looks hooked by another mod, and puts the original bytes back if
+a loader unloads the plugin. The comments at the top of `src/freemove.cpp` record each step and the game
 addresses involved.
 
+## Credits
+
+The movement-bit masks, the motion-flag mask and the scripted walk-cap fields follow what the
+VIper Safehouses mod (GPL-3.0, github.com/viper-mods/mod-safehouses) documents for its Sprint
+Indoors feature. This mod's code is its own.
+
 ## Changelog
+
+- **1.1.2**: Weapons, body armor and parachute allowed in the home tower (`Weapons` setting);
+  only the movement bits are cleared now (`Settings = mask`; `street` keeps the 1.0 behaviour);
+  scripted walk-speed cap cleared; home tower zone 10 m wider at the front doors; patch sites
+  that look hooked by another mod are left alone; patches are undone if the plugin is unloaded.
 
 - **1.0.0**: First release. Sprint, jump and mantle in the Pegassi Towers lobby and penthouse
   and in the south tower; works after loading a save; F6 toggle.

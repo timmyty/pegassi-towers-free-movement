@@ -1,7 +1,20 @@
-// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.0.0  (file: freemove.asi)
+// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2  (file: freemove.asi)
 // Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, loaded by ViceHook).
 // Inside the Pegassi Towers zones (home and south tower) it lifts the safehouse movement limits: sprint, jump
 // (incl. off balconies) and mantle in the lobby and the penthouse. F6 toggles it.
+// 1.1.0: clears only the movement-restriction bits of the settings record (the bits the VIper
+//   Safehouses mod documents as sprint / walk-cap bits, plus the engine's own sprint mask at
+//   title+0x99AA0D4) instead of copying street values over the whole record, so weapon and other
+//   safehouse rules stay as the game sets them ("Settings = street" in freemove.ini restores the
+//   1.0 behaviour); clears the mirrored motion flags (comp44 +0x16C, mask 0x10CE0) and a scripted
+//   walk-speed cap (comp44 +0x1628/+0x162C); remembers every byte it patches and puts them back
+//   when the plugin is unloaded; says when a patch site looks taken by another mod.
+// 1.1.1: "Weapons = 1" (default) also clears the record bits the street record does not have, which
+//   holds the home tower's no-weapons rule (the south tower has no such rule).
+// 1.1.2: the no-weapons rule (greyed weapon wheel, also ~10 m outside the doors) comes from the
+//   same placed volumes (component type 0x8C) read by a second system (caller title+0x3CB7606).
+//   With "Weapons = 1" the volume lookup title+0x4F93D60 answers "none" for type 0x8C inside the
+//   zones, so the towers behave like the south tower (no safehouse rules at all).
 // The notes below are the development history (versions 0.1-0.29).
 //
 // freemove.asi 0.13: free movement in Pegassi Tower (GTA VI, Xbox Series 1.0.2.1 under VODKA).
@@ -146,6 +159,11 @@ const uint8_t kComp33[6] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E};
 const uintptr_t RVA_SETTINGS_USE = 0x9F4FD6;     // mov r14, [rax+0x1080]  (confirms the offset)
 const uint8_t kSettingsUse[8] = {0x4C, 0x8B, 0xB0, 0x80, 0x10, 0x00, 0x00, 0x89};
 
+// 1.1: default = clear only the movement bits; "Settings = street" in freemove.ini = 1.0 behaviour
+bool g_streetMode = false;
+// 1.1.1: Weapons = 1 also drops every tower-only rule bit (bits the street record does not have),
+// which is where the home tower keeps its no-weapons rule; 0 keeps the game's indoor weapon rules
+bool g_weaponsOn = true;
 struct Zone { float x0, y0, z0, x1, y1, z1; char name[64]; };
 std::vector<Zone> g_zones;
 bool g_everywhere = false, g_notifyOn = true;
@@ -185,6 +203,25 @@ void logf(const char* fmt, ...) {
     fputc('\n', g_log); fflush(g_log);
     LeaveCriticalSection(&g_cs);
 }
+// ---- patch registry: original bytes of every site we patch, restored on unload ----------------
+struct Patch { uint8_t* at; uint8_t orig[24]; size_t n; };
+Patch g_patches[32]; int g_nPatches = 0;
+void save_orig(uint8_t* at, size_t n) {
+    if (g_nPatches < 32 && n <= 24) { g_patches[g_nPatches].at = at; memcpy(g_patches[g_nPatches].orig, at, n); g_patches[g_nPatches].n = n; ++g_nPatches; }
+}
+void restore_all_patches() {
+    for (int i = g_nPatches - 1; i >= 0; --i) {
+        DWORD old; VirtualProtect(g_patches[i].at, g_patches[i].n, PAGE_EXECUTE_READWRITE, &old);
+        memcpy(g_patches[i].at, g_patches[i].orig, g_patches[i].n);
+        VirtualProtect(g_patches[i].at, g_patches[i].n, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), g_patches[i].at, g_patches[i].n);
+    }
+    g_nPatches = 0;
+}
+// a jmp / mov rax,imm at a site we expected to be original code usually means another mod hooked it
+const char* taken_hint(const uint8_t* p) {
+    return (p[0] == 0xE9 || p[0] == 0xE8 || (p[0] == 0xFF && p[1] == 0x25) || (p[0] == 0x48 && p[1] == 0xB8)) ? " (looks hooked by another mod; left alone)" : "";
+}
 void notify(const char* s) { if (g_notifyOn && vhNotify) vhNotify(s); }
 
 // ---- config ----------------------------------------------------------------------------
@@ -192,7 +229,7 @@ void write_default_ini(const wchar_t* path) {
     FILE* f = _wfopen(path, L"w");
     if (!f) return;
     fputs(
-        "; freemove.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.0.0\n"
+        "; freemove.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2\n"
         "; Read at game start.\n"
         "[General]\n"
         "Enabled = 1\n"
@@ -201,6 +238,11 @@ void write_default_ini(const wchar_t* path) {
         "; 1 = lift the restriction everywhere, ignoring the zones.\n"
         "Everywhere = 0\n"
         "Notifications = 1\n"
+        "; mask = lift only the movement limits (default); street = copy the street's whole movement\n"
+        "; settings (1.0 behaviour; also lifts other safehouse rules).\n"
+        "Settings = mask\n"
+        "; 1 = also allow weapons inside the zones (the home tower forbids them); 0 = keep the game's rule.\n"
+        "Weapons = 1\n"
         "\n"
         "[Tags]\n"
         "; Tags on the player that the game's movement code treats as restrictions. Inside the\n"
@@ -211,7 +253,7 @@ void write_default_ini(const wchar_t* path) {
         "; Pegassi Tower: doormat about (-25, -938), lobby about (-11.8, -943.0, 9.7),\n"
         "; penthouse about (3.5, -954.2, 189.4). Ctrl + toggle key logs your position to freemove.log.\n"
         "[Zones]\n"
-        "Zone1 = -45 -1015 -5 60 -880 300 ; Pegassi Tower (home)\n"
+        "Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Tower (home)\n"
         "Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Tower (south)\n", f);
     fclose(f);
 }
@@ -239,6 +281,8 @@ void load_config() {
             else if (!_stricmp(key, "ToggleKey")) g_toggleKey = (int)strtol(val, nullptr, 0);
             else if (!_stricmp(key, "Everywhere")) g_everywhere = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Notifications")) g_notifyOn = strtol(val, nullptr, 0) != 0;
+            else if (!_stricmp(key, "Settings")) g_streetMode = (_strnicmp(val, "street", 6) == 0);
+            else if (!_stricmp(key, "Weapons")) g_weaponsOn = strtol(val, nullptr, 0) != 0;
         } else if (!_stricmp(sect, "Tags") && !_stricmp(key, "Block")) {
             char* s = val; g_nBlock = 0;
             while (*s && g_nBlock < 16) {
@@ -407,7 +451,7 @@ uint64_t vol_hook(void* ctx, void* vol) {
 }
 bool install_vol_hook() {
     uint8_t* target = (uint8_t*)(g_base + RVA_VOLCB);
-    if (memcmp(target, kVolCb, 15) != 0) { logf("volume callback bytes differ; filter not installed"); return false; }
+    if (memcmp(target, kVolCb, 15) != 0) { logf("volume callback bytes differ; filter not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 15);
     t[15] = 0xFF; t[16] = 0x25; *(uint32_t*)(t + 17) = 0; *(uint64_t*)(t + 21) = (uint64_t)(target + 15);
@@ -415,12 +459,37 @@ bool install_vol_hook() {
     g_volTramp = (VolFn)t;
     uint8_t jmp[15]; memset(jmp, 0x90, 15); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&vol_hook;
     DWORD old; VirtualProtect(target, 15, PAGE_EXECUTE_READWRITE, &old);
+    save_orig(target, 15);
     memcpy(target, jmp, 15); VirtualProtect(target, 15, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 15);
     logf("volume filter installed at title+%llx", (unsigned long long)RVA_VOLCB);
     return true;
 }
 uint32_t g_streetId = 0x10EE4E63, g_streetFlags = 0x03800000, g_streetFlags2 = 0x00000009;
+const uint32_t kMoveMaskBase[3] = {0x00000000, 0x0021186E, 0x00200080};   // sprint / walk-cap / jump bits
+const uintptr_t RVA_ENGINE_SPRINT_MASK = 0x99AA0D4;                        // engine's own 96-bit sprint mask
+const uint32_t kMotionCapMask = 0x00010CE0;                                // mirrored into comp44 +0x16C
+void move_mask(uint32_t m[3]) {
+    const uint32_t* e = (const uint32_t*)(g_base + RVA_ENGINE_SPRINT_MASK);
+    for (int i = 0; i < 3; ++i) m[i] = kMoveMaskBase[i] | (e[i] == 0xFFFFFFFFu ? 0 : e[i]);
+}
+void fix_record(uintptr_t rec) {
+    if (g_streetMode) {
+        *(volatile uint32_t*)(rec + 0x18) = g_streetId;
+        *(volatile uint32_t*)(rec + 0x1C) = g_streetFlags;
+        *(volatile uint32_t*)(rec + 0x20) = g_streetFlags2;
+        for (int o = 0x48; o < 0x58; o += 4) *(volatile uint32_t*)(rec + o) = 0;
+        return;
+    }
+    uint32_t m[3]; move_mask(m);
+    const uint32_t street[3] = {g_streetId, g_streetFlags, g_streetFlags2};
+    for (int i = 0; i < 3; ++i) {
+        volatile uint32_t* w = (volatile uint32_t*)(rec + 0x18 + 4 * i);
+        uint32_t v = *w, n = v & ~m[i];
+        if (g_weaponsOn) n &= street[i];          // keep only rules the street has too
+        if (n != v) *w = n;
+    }
+}
 std::atomic<uint32_t> g_outId{0}, g_outFlags{0}, g_outFlags2{0};
 std::atomic<bool> g_haveOut{false};
 std::atomic<bool> g_active{false};
@@ -455,19 +524,23 @@ uint64_t apply_hook(void* intent) {
             using TC = uintptr_t (*)(uint32_t);
             uintptr_t c33 = ((TC)(g_base + RVA_COMP33))(g_playerHandle.load(std::memory_order_relaxed));
             uintptr_t rec = c33 ? *(const uintptr_t*)(c33 + 0x1080) : 0;
-            if (rec) {
-                *(volatile uint32_t*)(rec + 0x18) = g_streetId;
-                *(volatile uint32_t*)(rec + 0x1C) = g_streetFlags;
-                *(volatile uint32_t*)(rec + 0x20) = g_streetFlags2;
-                g_hookHits++;
-            }
+            if (rec) { fix_record(rec); g_hookHits++; }
         }
     }
-    return g_applyTramp(intent);
+    uint64_t r = g_applyTramp(intent);
+    if (g_active.load(std::memory_order_relaxed) && !g_streetMode) {
+        // 0x9F4F90 mirrors the record into the motion flags at comp44 +0x16C (intent = comp44 + 0x1730)
+        uintptr_t ped = *(const uintptr_t*)((uintptr_t)intent + 0x450);
+        if (ped && *(const uint32_t*)(ped + 0x9C) == g_playerHandle.load(std::memory_order_relaxed)) {
+            volatile uint32_t* f = (volatile uint32_t*)((uintptr_t)intent - 0x1730 + 0x16C);
+            uint32_t v = *f; if (v & kMotionCapMask) *f = v & ~kMotionCapMask;
+        }
+    }
+    return r;
 }
 bool install_apply_hook() {
     uint8_t* target = (uint8_t*)(g_base + RVA_APPLY);
-    if (memcmp(target, kApply, 14) != 0) { logf("apply bytes differ; hook not installed"); return false; }
+    if (memcmp(target, kApply, 14) != 0) { logf("apply bytes differ; hook not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 14);
     t[14] = 0xFF; t[15] = 0x25; *(uint32_t*)(t + 16) = 0; *(uint64_t*)(t + 20) = (uint64_t)(target + 14);
@@ -475,6 +548,7 @@ bool install_apply_hook() {
     g_applyTramp = (ApplyFn)t;
     uint8_t jmp[14]; jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&apply_hook;
     DWORD old; VirtualProtect(target, 14, PAGE_EXECUTE_READWRITE, &old);
+    save_orig(target, 14);
     memcpy(target, jmp, 14); VirtualProtect(target, 14, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 14);
     logf("apply hook installed at title+%llx", (unsigned long long)RVA_APPLY);
@@ -484,10 +558,7 @@ bool install_apply_hook() {
 std::atomic<uint32_t> g_rebuildHits{0};
 extern "C" void rebuild_fix(uintptr_t rec) {
     if (rec && rec == g_playerRec.load(std::memory_order_relaxed) && g_active.load(std::memory_order_relaxed)) {
-        *(volatile uint32_t*)(rec + 0x18) = g_streetId;
-        *(volatile uint32_t*)(rec + 0x1C) = g_streetFlags;
-        *(volatile uint32_t*)(rec + 0x20) = g_streetFlags2;
-        for (int o = 0x48; o < 0x58; o += 4) *(volatile uint32_t*)(rec + o) = 0;   // second flag set
+        fix_record(rec);
         g_rebuildHits.fetch_add(1, std::memory_order_relaxed);
     }
 }
@@ -495,7 +566,7 @@ const uintptr_t RVA_REBUILD = 0x40F2FD7;
 const uint8_t kRebuild[16] = {0x8B, 0x4C, 0x24, 0x38, 0x48, 0x8B, 0x44, 0x24, 0x30, 0x49, 0x33, 0x07, 0x41, 0x33, 0x4F, 0x08};
 bool install_rebuild_hook() {
     uint8_t* target = (uint8_t*)(g_base + RVA_REBUILD);
-    if (memcmp(target, kRebuild, 16) != 0) { logf("rebuild bytes differ; rebuild hook not installed"); return false; }
+    if (memcmp(target, kRebuild, 16) != 0) { logf("rebuild bytes differ; rebuild hook not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     int n = 0;
     auto put = [&](std::initializer_list<uint8_t> b) { for (uint8_t x : b) t[n++] = x; };
@@ -511,6 +582,7 @@ bool install_rebuild_hook() {
     FlushInstructionCache(GetCurrentProcess(), t, 128);
     uint8_t jmp[16]; memset(jmp, 0x90, 16); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)t;
     DWORD old; VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old);
+    save_orig(target, 16);
     memcpy(target, jmp, 16); VirtualProtect(target, 16, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 16);
     logf("rebuild hook installed at title+%llx", (unsigned long long)RVA_REBUILD);
@@ -547,7 +619,7 @@ uintptr_t prof_hook(void* obj, uint32_t h) {
 }
 bool install_profile_hook() {
     uint8_t* target = (uint8_t*)(g_base + RVA_PROFILE);
-    if (memcmp(target, kProfile, 17) != 0) { logf("profile bytes differ; profile hook not installed"); return false; }
+    if (memcmp(target, kProfile, 17) != 0) { logf("profile bytes differ; profile hook not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 17);
     t[17] = 0xFF; t[18] = 0x25; *(uint32_t*)(t + 19) = 0; *(uint64_t*)(t + 23) = (uint64_t)(target + 17);
@@ -555,6 +627,7 @@ bool install_profile_hook() {
     g_profTramp = (ProfFn)t;
     uint8_t jmp[17]; memset(jmp, 0x90, 17); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&prof_hook;
     DWORD old; VirtualProtect(target, 17, PAGE_EXECUTE_READWRITE, &old);
+    save_orig(target, 17);
     memcpy(target, jmp, 17); VirtualProtect(target, 17, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 17);
     logf("profile hook installed at title+%llx", (unsigned long long)RVA_PROFILE);
@@ -588,12 +661,12 @@ uint64_t meta_hook(void* store, uint32_t key, void* out) {
 const uint8_t kMeta[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38};
 bool install_meta_hook() {
     uint8_t* target = (uint8_t*)(g_base + 0x140130);
-    if (memcmp(target, kMeta, 16) != 0) { logf("metadata query bytes differ; metadata filter not installed"); return false; }
+    if (memcmp(target, kMeta, 16) != 0) { logf("metadata query bytes differ; metadata filter not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 16); t[16] = 0xFF; t[17] = 0x25; *(uint32_t*)(t + 18) = 0; *(uint64_t*)(t + 22) = (uint64_t)(target + 16);
     FlushInstructionCache(GetCurrentProcess(), t, 64); g_metaTramp = (MetaFn)t;
     uint8_t jmp[16]; memset(jmp, 0x90, 16); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&meta_hook;
-    DWORD old; VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old); memcpy(target, jmp, 16); VirtualProtect(target, 16, old, &old);
+    DWORD old; VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old); save_orig(target, 16); memcpy(target, jmp, 16); VirtualProtect(target, 16, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 16);
     logf("metadata filter installed at title+140130");
     return true;
@@ -628,7 +701,7 @@ void set_sprint_patch(bool on) {
         if (!g.ok) continue;
         uint8_t* p = (uint8_t*)(g_base + g.rva);
         DWORD old; VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old);
-        if (on) *(volatile uint16_t*)p = 0x9090; else memcpy(p, g.jne, 2);
+        if (on) { save_orig(p, 2); *(volatile uint16_t*)p = 0x9090; } else { memcpy(p, g.jne, 2); if (g_nPatches && g_patches[g_nPatches - 1].at == p) --g_nPatches; }
         VirtualProtect(p, 2, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 2);
     }
     g_sprintPatched = on;
@@ -699,7 +772,7 @@ void load_bypass() {
 bool install_it_hook() {
     uint8_t* target = (uint8_t*)(g_base + 0x4D9D7A0);
     const uint8_t exp[14] = {0x56, 0x48, 0x83, 0xEC, 0x30, 0x66, 0x85, 0xC9, 0x79, 0x0A, 0x31, 0xF6, 0x89, 0xF0};
-    if (memcmp(target, exp, 14) != 0) { logf("interior test bytes differ; bypass not installed"); return false; }
+    if (memcmp(target, exp, 14) != 0) { logf("interior test bytes differ; bypass not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     int n = 0;
     memcpy(t, target, 8); n = 8;
@@ -709,7 +782,7 @@ bool install_it_hook() {
     t[n++] = 0xFF; t[n++] = 0x25; *(uint32_t*)(t + n) = 0; n += 4; *(uint64_t*)(t + n) = (uint64_t)(target + 0x14); n += 8;
     FlushInstructionCache(GetCurrentProcess(), t, 64); g_itTramp = (ITFn)t;
     uint8_t jmp[12]; jmp[0] = 0x48; jmp[1] = 0xB8; *(uint64_t*)(jmp + 2) = (uint64_t)&it_hook; jmp[10] = 0xFF; jmp[11] = 0xE0;
-    DWORD old; VirtualProtect(target, 12, PAGE_EXECUTE_READWRITE, &old); memcpy(target, jmp, 12); VirtualProtect(target, 12, old, &old);
+    DWORD old; VirtualProtect(target, 12, PAGE_EXECUTE_READWRITE, &old); save_orig(target, 12); memcpy(target, jmp, 12); VirtualProtect(target, 12, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 12);
     logf("interior test hooked at title+4d9d7a0 (12 bytes)");
     return true;
@@ -792,12 +865,12 @@ uint64_t loco_hook(void* comp, void* tuning, uint64_t a3, uint64_t a4) {
 const uint8_t kLoco[14] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60};
 bool install_loco_hook() {
     uint8_t* target = (uint8_t*)(g_base + 0x863EA0);
-    if (memcmp(target, kLoco, 14) != 0) { logf("locomotion tuning bytes differ; not installed"); return false; }
+    if (memcmp(target, kLoco, 14) != 0) { logf("locomotion tuning bytes differ; not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 14); t[14] = 0xFF; t[15] = 0x25; *(uint32_t*)(t + 16) = 0; *(uint64_t*)(t + 20) = (uint64_t)(target + 14);
     FlushInstructionCache(GetCurrentProcess(), t, 64); g_locoTramp = (LocoFn)t;
     uint8_t jmp[14]; jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&loco_hook;
-    DWORD old; VirtualProtect(target, 14, PAGE_EXECUTE_READWRITE, &old); memcpy(target, jmp, 14); VirtualProtect(target, 14, old, &old);
+    DWORD old; VirtualProtect(target, 14, PAGE_EXECUTE_READWRITE, &old); save_orig(target, 14); memcpy(target, jmp, 14); VirtualProtect(target, 14, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 14);
     logf("locomotion tuning hook installed at title+863ea0");
     return true;
@@ -828,13 +901,20 @@ ZEnt g_z[kZ];
 std::atomic<uint32_t> g_zOverflow{0};
 const uint32_t kHideTypes[] = {0, 0xA3};
 const int kHideN = sizeof(kHideTypes) / sizeof(kHideTypes[0]);
-std::atomic<int> g_hide{1};   // 0xA3 hidden by default
+std::atomic<int> g_hide{1};   // 0xA3 hidden by default (penthouse sprint)
+// weapons test: extra zone types found only near the home tower's doors (Ctrl+F5 cycles, diagnostics)
+const uint32_t kWeapTypes[] = {0, 0x2D, 0x8C, 0xB9, 0x75, 0x8E, 0x91, 0xA0, 0xB3, 0xFFFFFFFF};
+const int kWeapN = sizeof(kWeapTypes) / sizeof(kWeapTypes[0]);
+std::atomic<int> g_hideW{0};
 std::atomic<uint32_t> g_hideHits{0};
 bool hidden_type(uint32_t type) {
-    int h = g_hide.load(std::memory_order_relaxed);
-    if (!h || !g_active.load(std::memory_order_relaxed)) return false;
-    if (kHideTypes[h] == 0xFFFFFFFF) { for (int i = 1; i < kHideN - 1; ++i) if (kHideTypes[i] == type) return true; return false; }
-    return kHideTypes[h] == type;
+    if (!g_active.load(std::memory_order_relaxed)) return false;
+    if (g_hide.load(std::memory_order_relaxed) && type == 0xA3) return true;
+    if (g_weaponsOn && type == 0x8C) return true;   // 1.1.2: the home tower's no-weapons zones
+    int w = g_hideW.load(std::memory_order_relaxed);
+    if (!w) return false;
+    if (kWeapTypes[w] == 0xFFFFFFFF) { for (int i = 1; i < kWeapN - 1; ++i) if (kWeapTypes[i] == type) return true; return false; }
+    return kWeapTypes[w] == type;
 }
 uint64_t zone_hook(uint32_t count, void** arr, uint32_t type) {
     if (hidden_type(type)) { g_hideHits.fetch_add(1, std::memory_order_relaxed); return 0; }
@@ -881,12 +961,12 @@ void dump_zones() {
 bool install_zone_hook() {
     uint8_t* target = (uint8_t*)(g_base + 0x4F93D60);
     const uint8_t exp[15] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x85, 0xC9};
-    if (memcmp(target, exp, 15) != 0) { logf("zone lookup bytes differ; zone log not installed"); return false; }
+    if (memcmp(target, exp, 15) != 0) { logf("zone lookup bytes differ; zone log not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 15); t[15] = 0xFF; t[16] = 0x25; *(uint32_t*)(t + 17) = 0; *(uint64_t*)(t + 21) = (uint64_t)(target + 15);
     FlushInstructionCache(GetCurrentProcess(), t, 64); g_zTramp = (ZFn)t;
     uint8_t jmp[15]; memset(jmp, 0x90, 15); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&zone_hook;
-    DWORD old; VirtualProtect(target, 15, PAGE_EXECUTE_READWRITE, &old); memcpy(target, jmp, 15); VirtualProtect(target, 15, old, &old);
+    DWORD old; VirtualProtect(target, 15, PAGE_EXECUTE_READWRITE, &old); save_orig(target, 15); memcpy(target, jmp, 15); VirtualProtect(target, 15, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 15);
     logf("zone log hook installed at title+4f93d60 (Ctrl+F11)");
     return true;
@@ -905,12 +985,12 @@ uint64_t z66_hook(void* ped) {
 bool install_z66_hook() {
     uint8_t* target = (uint8_t*)(g_base + 0xB41F40);
     const uint8_t exp[16] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x8B, 0xB9, 0x9C, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE};
-    if (memcmp(target, exp, 16) != 0) { logf("0x66-zone check bytes differ; not installed"); return false; }
+    if (memcmp(target, exp, 16) != 0) { logf("0x66-zone check bytes differ; not installed%s", taken_hint(target)); return false; }
     uint8_t* t = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(t, target, 16); t[16] = 0xFF; t[17] = 0x25; *(uint32_t*)(t + 18) = 0; *(uint64_t*)(t + 22) = (uint64_t)(target + 16);
     FlushInstructionCache(GetCurrentProcess(), t, 64); g_z66Tramp = (Z66Fn)t;
     uint8_t jmp[16]; memset(jmp, 0x90, 16); jmp[0] = 0xFF; jmp[1] = 0x25; *(uint32_t*)(jmp + 2) = 0; *(uint64_t*)(jmp + 6) = (uint64_t)&z66_hook;
-    DWORD old; VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old); memcpy(target, jmp, 16); VirtualProtect(target, 16, old, &old);
+    DWORD old; VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old); save_orig(target, 16); memcpy(target, jmp, 16); VirtualProtect(target, 16, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 16);
     logf("0x66-zone check hooked at title+b41f40");
     return true;
@@ -934,12 +1014,11 @@ void script_main() {
             static bool f5was = false;
             bool f5 = (GetAsyncKeyState(VK_F5) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (f5 && !f5was) {
-                int h = (g_hide.load() + 1) % kHideN; g_hide = h;
+                int w = (g_hideW.load() + 1) % kWeapN; g_hideW = w;
                 char m[96];
-                if (!h) snprintf(m, sizeof m, "freemove: penthouse sprint fix OFF (zone type 0xA3 visible)");
-                else if (kHideTypes[h] == 0xA3) snprintf(m, sizeof m, "freemove: penthouse sprint fix ON (zone type 0xA3 hidden)");
-                else if (kHideTypes[h] == 0xFFFFFFFF) snprintf(m, sizeof m, "freemove: hide zone type: ALL listed");
-                else snprintf(m, sizeof m, "freemove: hide zone type %d: 0x%X", h, kHideTypes[h]);
+                if (!w) snprintf(m, sizeof m, "freemove: weapons test %d: nothing extra hidden", w);
+                else if (kWeapTypes[w] == 0xFFFFFFFF) snprintf(m, sizeof m, "freemove: weapons test %d: ALL listed hidden", w);
+                else snprintf(m, sizeof m, "freemove: weapons test %d: zone type 0x%X hidden", w, kWeapTypes[w]);
                 notify(m); logf("%s", m);
             }
             f5was = f5;
@@ -971,6 +1050,25 @@ void script_main() {
         g_active = in && g_enabled;
         set_sprint_patch(in && g_enabled);
         apply_default_tuning();
+        {   // one log line ~2 s after entering a zone, to confirm what the record looks like
+            static DWORD enteredAt = 0; static bool logged = false;
+            if (!g_active.load()) { enteredAt = 0; logged = false; }
+            else if (!enteredAt) enteredAt = GetTickCount();
+            else if (!logged && GetTickCount() - enteredAt > 2000 && rec) {
+                uintptr_t c44l = player_comp(0x2C);
+                logf("in zone (%s mode, weapons %s): record %08x %08x %08x, motion flags %08x", g_streetMode ? "street" : "mask", g_weaponsOn ? "on" : "off",
+                     *(const uint32_t*)(rec + 0x18), *(const uint32_t*)(rec + 0x1C), *(const uint32_t*)(rec + 0x20),
+                     c44l ? *(const uint32_t*)(c44l + 0x16C) : 0);
+                logged = true;
+            }
+        }
+        if (g_active.load()) {   // scripted walk-speed cap on the player's motion data (comp44 +0x1628 on, +0x162C m/s)
+            uintptr_t c44 = player_comp(0x2C);
+            if (c44 && *(volatile uint8_t*)(c44 + 0x1628)) {
+                float cap = *(volatile float*)(c44 + 0x162C);
+                if (cap == cap && cap < 3.0f) { *(volatile uint8_t*)(c44 + 0x1628) = 0; logf("cleared a scripted walk-speed cap (%.2f m/s)", cap); }
+            }
+        }
         if (rec) {
             Settings cur{*(const uint32_t*)(rec + 0x18), *(const uint32_t*)(rec + 0x1C), *(const uint32_t*)(rec + 0x20)};
             if (!in) {
@@ -1059,13 +1157,15 @@ DWORD WINAPI init_thread(LPVOID) {
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-    logf("ready: Pegassi Towers free movement 1.0.0, base %llx", (unsigned long long)g_base);
+    logf("ready: Pegassi Towers free movement 1.1.2, base %llx", (unsigned long long)g_base);
     return 0;
 }
 
 }  // namespace
 
-BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
+    // unloaded by a loader while the game keeps running (not at process exit): put the game's bytes back
+    if (reason == DLL_PROCESS_DETACH && !reserved) { restore_all_patches(); return TRUE; }
     if (reason == DLL_PROCESS_ATTACH) {
         HANDLE m = CreateMutexW(nullptr, TRUE, L"Local\\VIFreeMove");
         if (m && GetLastError() == ERROR_ALREADY_EXISTS) return TRUE;
@@ -1075,7 +1175,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         wchar_t* s = wcsrchr(g_dir, L'\\'); if (s) s[1] = 0;
         wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsfreemove.log", g_dir);
         g_log = _wfopen(path, L"w");
-        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.0.0 loaded (freemove 0.29 core)");
+        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2 loaded");
         load_config();
         HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
         if (!vh) { logf("ViceHook.dll not loaded; idle"); return TRUE; }
