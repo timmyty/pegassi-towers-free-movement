@@ -23,12 +23,15 @@ idle and changes nothing (`freemove.log` says so).
 
 ## Install
 
-1. Download `freemove.asi` from the Releases page (or build it, below).
-2. Copy `freemove.asi` and `freemove.ini` into your ViceHook mods folder (the folder that
+1. Download the zip from the Releases page (or build `SprintJumpMantle.asi`, below).
+2. Copy `SprintJumpMantle.asi` and `freemove.ini` into your ViceHook mods folder (the folder that
    already holds your other `.asi` files).
 3. Start the game.
 
-To uninstall, delete `freemove.asi`, `freemove.ini` and `freemove.log`.
+Upgrading from 1.0.0 or an earlier 1.1.2 download: delete the old `freemove.asi` first, so only one
+copy of the mod loads. The settings file keeps its name (`freemove.ini`).
+
+To uninstall, delete `SprintJumpMantle.asi`, `freemove.ini` and `freemove.log`.
 
 ## Controls
 
@@ -76,7 +79,7 @@ With MinGW-w64 (Linux, WSL or MSYS2):
 ```sh
 ./build.sh
 # or
-x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o freemove.asi src/freemove.cpp -lwinmm
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o SprintJumpMantle.asi src/freemove.cpp -lwinmm
 ```
 
 ## How it works
