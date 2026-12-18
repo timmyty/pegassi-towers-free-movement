@@ -1,5 +1,6 @@
 *.asi
 *.log
 *.o
+SprintJumpMantle-dump-*.bin
+SprintJumpMantle-bypass.txt
 freemove-dump-*.bin
-freemove-bypass.txt

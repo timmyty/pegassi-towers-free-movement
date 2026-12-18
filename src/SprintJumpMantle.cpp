@@ -1,4 +1,4 @@
-// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2  (file: freemove.asi)
+// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3  (file: SprintJumpMantle.asi)
 // Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, loaded by ViceHook).
 // Inside the Pegassi Towers zones (home and south tower) it lifts the safehouse movement limits: sprint, jump
 // (incl. off balconies) and mantle in the lobby and the penthouse. F6 toggles it.
@@ -15,6 +15,8 @@
 //   same placed volumes (component type 0x8C) read by a second system (caller title+0x3CB7606).
 //   With "Weapons = 1" the volume lookup title+0x4F93D60 answers "none" for type 0x8C inside the
 //   zones, so the towers behave like the south tower (no safehouse rules at all).
+// 1.1.3: renamed: the plugin is SprintJumpMantle.asi, settings SprintJumpMantle.ini, log SprintJumpMantle.log.
+//   An existing freemove.ini is copied to SprintJumpMantle.ini on first start. No behaviour change.
 // The notes below are the development history (versions 0.1-0.29).
 //
 // freemove.asi 0.13: free movement in Pegassi Tower (GTA VI, Xbox Series 1.0.2.1 under VODKA).
@@ -229,7 +231,7 @@ void write_default_ini(const wchar_t* path) {
     FILE* f = _wfopen(path, L"w");
     if (!f) return;
     fputs(
-        "; freemove.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2\n"
+        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3\n"
         "; Read at game start.\n"
         "[General]\n"
         "Enabled = 1\n"
@@ -251,7 +253,7 @@ void write_default_ini(const wchar_t* path) {
         "\n"
         "; Zones: Zone<N> = minX minY minZ maxX maxY maxZ ; name\n"
         "; Pegassi Tower: doormat about (-25, -938), lobby about (-11.8, -943.0, 9.7),\n"
-        "; penthouse about (3.5, -954.2, 189.4). Ctrl + toggle key logs your position to freemove.log.\n"
+        "; penthouse about (3.5, -954.2, 189.4). Ctrl + toggle key logs your position to SprintJumpMantle.log.\n"
         "[Zones]\n"
         "Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Tower (home)\n"
         "Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Tower (south)\n", f);
@@ -260,7 +262,11 @@ void write_default_ini(const wchar_t* path) {
 
 void load_config() {
     wchar_t path[MAX_PATH];
-    swprintf(path, MAX_PATH, L"%lsfreemove.ini", g_dir);
+    swprintf(path, MAX_PATH, L"%lsSprintJumpMantle.ini", g_dir);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {   // 1.1.3: keep the settings of an older freemove.ini
+        wchar_t old[MAX_PATH]; swprintf(old, MAX_PATH, L"%lsfreemove.ini", g_dir);
+        if (GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES && CopyFileW(old, path, TRUE)) logf("copied freemove.ini to SprintJumpMantle.ini");
+    }
     // FreeMove 0.1/0.2 INIs have no [Tags] section: keep their zones, add the tags.
     bool hasTags = false;
     if (FILE* f0 = _wfopen(path, L"r")) {
@@ -749,7 +755,7 @@ uint64_t it_hook(uint32_t loc, uint32_t hi) {
     return r;
 }
 void load_bypass() {
-    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsfreemove-bypass.txt", g_dir);
+    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsSprintJumpMantle-bypass.txt", g_dir);
     FILE* f = _wfopen(path, L"r");
     int n = 0; uint64_t tmp[kBy];
     tmp[n++] = 0x2BFAEFF;   // game-wide "player is in an interior" byte
@@ -1097,7 +1103,7 @@ void script_main() {
             static int dumpN = 0; if (kDiagnostics) dump_player(++dumpN);
             logf("position %.2f %.2f %.2f (zone: %s) record %llx id %08x flags %08x flags2 %08x", p[0], p[1], p[2], z ? z->name : "none",
                  (unsigned long long)rec, rec ? *(const uint32_t*)(rec + 0x18) : 0, rec ? *(const uint32_t*)(rec + 0x1C) : 0, rec ? *(const uint32_t*)(rec + 0x20) : 0);
-            char msg[160]; snprintf(msg, sizeof msg, "freemove: %.1f %.1f %.1f logged", p[0], p[1], p[2]);
+            char msg[160]; snprintf(msg, sizeof msg, "SprintJumpMantle: %.1f %.1f %.1f logged", p[0], p[1], p[2]);
             notify(msg);
         }
         DWORD now = GetTickCount();
@@ -1157,7 +1163,7 @@ DWORD WINAPI init_thread(LPVOID) {
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-    logf("ready: Pegassi Towers free movement 1.1.2, base %llx", (unsigned long long)g_base);
+    logf("ready: Pegassi Towers free movement 1.1.3, base %llx", (unsigned long long)g_base);
     return 0;
 }
 
@@ -1173,9 +1179,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         InitializeCriticalSection(&g_cs);
         GetModuleFileNameW(inst, g_dir, MAX_PATH);
         wchar_t* s = wcsrchr(g_dir, L'\\'); if (s) s[1] = 0;
-        wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsfreemove.log", g_dir);
+        wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsSprintJumpMantle.log", g_dir);
         g_log = _wfopen(path, L"w");
-        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.2 loaded");
+        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3 loaded");
         load_config();
         HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
         if (!vh) { logf("ViceHook.dll not loaded; idle"); return TRUE; }
