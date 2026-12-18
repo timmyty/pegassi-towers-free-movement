@@ -1,5 +1,5 @@
-// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0  (file: SprintJumpMantle.asi)
-// Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, loaded by ViceHook).
+// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse VISE 1.3.0  (file: SprintJumpMantle.asi)
+// Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, native VISE plugin).
 // Inside the Pegassi Towers zones (home and south tower) it lifts the safehouse movement limits: sprint, jump
 // (incl. off balconies) and mantle in the lobby and the penthouse. F6 toggles it.
 // 1.1.0: clears only the movement-restriction bits of the settings record (the bits the VIper
@@ -134,11 +134,13 @@
 //   sees street rules. Leaving the zone stops the override; the game restores its own
 //   values on its next update. F6 toggles, Ctrl+F6 logs position and the current record.
 //
-// Build: x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o SprintJumpMantle.asi src/SprintJumpMantle.cpp -lwinmm
-
+// Build with build.cmd from an x64 Visual Studio Developer Command Prompt.
 #define NOMINMAX
 #include <windows.h>
 #include "Gear.h"
+#include "../sdk/vise.h"
+#include <xinput.h>
+#include <cmath>
 #ifdef _MSC_VER
 #include <intrin.h>
 #define SJM_RETURN_ADDRESS() _ReturnAddress()
@@ -176,20 +178,91 @@ bool g_streetMode = false;
 // which is where the home tower keeps its no-weapons rule; 0 keeps the game's indoor weapon rules
 bool g_weaponsOn = true;
 bool g_gearOn = true;
-// ViceHook getPadState ABI. Resolve at runtime so older loaders can still run movement.
-struct ControllerState {
-    WORD buttons;
-    BYTE leftTrigger, rightTrigger;
-    SHORT thumbLX, thumbLY, thumbRX, thumbRY;
-};
-static_assert(sizeof(ControllerState)==12, "ViceHook pad layout");
-using FnPad = BOOL (*)(ControllerState*);
-FnPad vhPad=nullptr;
+// XInput button bits match the original controller masks.
+static_assert(gear::lbMask == XINPUT_GAMEPAD_LEFT_SHOULDER);
+auto readPad = &XInputGetState;
+// beta.2: keyboard support. The wheel key counts as a held LB while the game window has focus.
+// "WheelKey = auto" reads VODKA's bindings.ini (the "LB = ..." line next to vodka.exe), else Tab.
+void logf(const char* fmt, ...);
+extern wchar_t g_dir[MAX_PATH];
+char g_wheelKeyCfg[64] = "auto";
+int g_wheelVk = VK_TAB;
+int key_from_name(const char* n) {
+    while (*n == ' ' || *n == '\t') ++n;
+    char k[32]; int i = 0; for (; n[i] && n[i] != ' ' && n[i] != '\t' && n[i] != ';' && n[i] != '#' && n[i] != '\r' && n[i] != '\n' && i < 31; ++i) k[i] = n[i]; k[i] = 0;
+    if (!k[0]) return 0;
+    if (!_strnicmp(k, "0x", 2)) return (int)strtol(k, nullptr, 16);
+    if (!k[1]) { char c = (char)toupper((unsigned char)k[0]); if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return c; }
+    if ((k[0] == 'F' || k[0] == 'f') && k[1] >= '1' && k[1] <= '9') { int f = atoi(k + 1); if (f >= 1 && f <= 24) return VK_F1 + f - 1; }
+    struct { const char* n; int vk; } t[] = {
+        {"Tab", VK_TAB}, {"Space", VK_SPACE}, {"Enter", VK_RETURN}, {"Return", VK_RETURN}, {"Backspace", VK_BACK},
+        {"Shift", VK_SHIFT}, {"LShift", VK_LSHIFT}, {"RShift", VK_RSHIFT}, {"Ctrl", VK_CONTROL}, {"Control", VK_CONTROL},
+        {"LCtrl", VK_LCONTROL}, {"RCtrl", VK_RCONTROL}, {"Alt", VK_MENU}, {"LAlt", VK_LMENU}, {"RAlt", VK_RMENU},
+        {"CapsLock", VK_CAPITAL}, {"Caps", VK_CAPITAL}, {"Escape", VK_ESCAPE}, {"Esc", VK_ESCAPE},
+        {"Mouse1", VK_LBUTTON}, {"Mouse2", VK_RBUTTON}, {"Mouse3", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2},
+        {"LMB", VK_LBUTTON}, {"RMB", VK_RBUTTON}, {"MMB", VK_MBUTTON},
+        {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT}, {"Right", VK_RIGHT}, {"Insert", VK_INSERT}, {"Delete", VK_DELETE},
+        {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT},
+    };
+    for (auto& e : t) if (!_stricmp(k, e.n)) return e.vk;
+    return 0;
+}
+void resolve_wheel_key() {
+    if (!_stricmp(g_wheelKeyCfg, "off") || !strcmp(g_wheelKeyCfg, "0")) { g_wheelVk = 0; logf("wheel key: off (controller only)"); return; }
+    if (_stricmp(g_wheelKeyCfg, "auto")) {
+        int vk = key_from_name(g_wheelKeyCfg);
+        g_wheelVk = vk ? vk : VK_TAB;
+        logf("wheel key: %s -> vk 0x%02x%s", g_wheelKeyCfg, g_wheelVk, vk ? "" : " (unknown name, using Tab)");
+        return;
+    }
+    g_wheelVk = VK_TAB;
+    const char* from = "default";
+    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls..\\bindings.ini", g_dir);
+    if (FILE* f = _wfopen(path, L"r")) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            char* p = line; while (*p == ' ' || *p == '\t') ++p;
+            if (_strnicmp(p, "LB", 2) || (p[2] != ' ' && p[2] != '\t' && p[2] != '=')) continue;
+            char* eq = strchr(p, '='); if (!eq) continue;
+            int vk = key_from_name(eq + 1);
+            if (vk) { g_wheelVk = vk; from = "VODKA bindings.ini"; }
+            break;
+        }
+        fclose(f);
+    }
+    logf("wheel key: auto -> vk 0x%02x (%s)", g_wheelVk, from);
+}
+bool game_has_focus() {
+    DWORD pid = 0; HWND w = GetForegroundWindow();
+    if (w) GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId();
+}
+WORD pad_buttons();
+WORD buttons(){
+    WORD b = pad_buttons();
+    if (g_wheelVk && (GetAsyncKeyState(g_wheelVk) & 0x8000) && game_has_focus()) b |= gear::lbMask;
+    return b;
+}
+WORD pad_buttons(){
+    static DWORD slot=0;
+    static ULONGLONG nextScan=0;
+    XINPUT_STATE state{};
+    if(slot<XUSER_MAX_COUNT && readPad(slot,&state)==ERROR_SUCCESS) return state.Gamepad.wButtons;
+    const auto now=GetTickCount64();
+    if(now<nextScan) return 0;
+    nextScan=now+1000;
+    for(slot=0;slot<XUSER_MAX_COUNT;++slot){
+        if(readPad(slot,&state)==ERROR_SUCCESS){
+            return state.Gamepad.wButtons;
+        }
+    }
+    return 0;
+}
 struct Zone { float x0, y0, z0, x1, y1, z1; char name[64]; };
 std::vector<Zone> g_zones;
 bool g_everywhere = false, g_notifyOn = true;
 std::atomic<bool> g_enabled{true};
-int g_toggleKey = VK_F6;
+int g_toggleKey = VK_F9;   // beta.5: F6 is VODKA's own cursor-lock hotkey
 uint64_t g_block[16]; int g_nBlock = 0;
 
 uintptr_t g_base = 0;
@@ -207,14 +280,22 @@ const int kKeys = 1024;
 struct KeyRec { std::atomic<uint64_t> key; std::atomic<uint32_t> presIn, presOut, absIn, absOut; std::atomic<int> logged; };
 KeyRec g_keys[kKeys];
 
-using FnScriptRegister = void (*)(HMODULE, void (*)());
-using FnScriptWait = void (*)(DWORD);
-using FnNativeInit = void (*)(uint64_t);
-using FnNativePush = void (*)(uint64_t);
-using FnNativeCall = uint64_t* (*)();
-using FnNotify = void (*)(const char*);
-FnScriptWait vhWait; FnNativeInit vhInit; FnNativePush vhPush; FnNativeCall vhCall; FnNotify vhNotify;
-
+const vise_host_api_v1* hostApi=nullptr;
+vise_handle_t tickId{}, hudId{}, keyId{};
+bool live=false, initialized=false;
+HANDLE instanceGuard=nullptr;
+SRWLOCK hudLock=SRWLOCK_INIT;
+char message[192]{};
+ULONGLONG expiry=0;
+vise_str_view_t view(const char* p){return {p,strlen(p)};}
+void VISE_CALL render(void*,const vise_draw_api_v1* draw){
+    if(!draw || !draw->draw_text) return;
+    char copy[sizeof message]{};
+    AcquireSRWLockShared(&hudLock);
+    if(GetTickCount64()<expiry) memcpy(copy,message,sizeof copy);
+    ReleaseSRWLockShared(&hudLock);
+    if(*copy) draw->draw_text(draw->ctx,draw->viewport_width*0.5f,draw->viewport_height*0.82f,view(copy),1.0f,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
+}
 void logf(const char* fmt, ...) {
     if (!g_log) return;
     EnterCriticalSection(&g_cs);
@@ -243,19 +324,39 @@ void restore_all_patches() {
 const char* taken_hint(const uint8_t* p) {
     return (p[0] == 0xE9 || p[0] == 0xE8 || (p[0] == 0xFF && p[1] == 0x25) || (p[0] == 0x48 && p[1] == 0xB8)) ? " (looks hooked by another mod; left alone)" : "";
 }
-void notify(const char* s) { if (g_notifyOn && vhNotify) vhNotify(s); }
+void notify(const char* s){
+    if(!g_notifyOn)return;
+    AcquireSRWLockExclusive(&hudLock);
+    snprintf(message,sizeof message,"%s",s);
+    expiry=GetTickCount64()+2200;
+    ReleaseSRWLockExclusive(&hudLock);
+}
 
-// ---- config ----------------------------------------------------------------------------
+template<class... Args>
+bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... args){
+    static_assert(sizeof...(args)<=VISE_NATIVE_MAX_ARGS);
+    call={};call.size=sizeof call;
+    ((call.args[call.arg_count++]=static_cast<uint64_t>(args)),...);
+    auto status=hostApi->invoke_native(hostApi->ctx,hash,&call);
+    if(status==VISE_OK && call.return_count>=required)return true;
+    static ULONGLONG report=0;
+    if(GetTickCount64()>=report){
+        logf("VISE native %llx failed: %s, returns=%u",(unsigned long long)hash,vise_status_name(status),call.return_count);
+        report=GetTickCount64()+5000;
+    }
+    return false;
+}
+
 void write_default_ini(const wchar_t* path) {
     FILE* f = _wfopen(path, L"w");
     if (!f) return;
     fputs(
-        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0\n"
+        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse VISE 1.3.0\n"
         "; Read at game start.\n"
         "[General]\n"
         "Enabled = 1\n"
-        "; Virtual-key code of the toggle key (0x75 = F6). Ctrl + this key logs position and tags.\n"
-        "ToggleKey = 0x75\n"
+        "; Ctrl + this key turns the mod on/off, Ctrl + Shift + this key logs your position (0x78 = F9).\n"
+        "ToggleKey = 0x78\n"
         "; 1 = lift the restriction everywhere, ignoring the zones.\n"
         "Everywhere = 0\n"
         "Notifications = 1\n"
@@ -266,6 +367,8 @@ void write_default_ini(const wchar_t* path) {
         "Weapons = 1\n"
         "; Enable LB Gear in the home lobby and penthouse.\n"
         "Gear = 1\n"
+        "; Keyboard key that opens the LB wheel (counts like holding LB for Gear). auto = VODKA bindings.ini LB key, else Tab; off = controller only\n"
+        "WheelKey = auto\n"
         "\n"
         "[Tags]\n"
         "; Tags on the player that the game's movement code treats as restrictions. Inside the\n"
@@ -310,6 +413,7 @@ void load_config() {
             else if (!_stricmp(key, "Notifications")) g_notifyOn = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Settings")) g_streetMode = (_strnicmp(val, "street", 6) == 0);
             else if (!_stricmp(key, "Gear")) g_gearOn = strtol(val, nullptr, 0) != 0;
+            else if (!_stricmp(key, "WheelKey")) { strncpy(g_wheelKeyCfg, val, sizeof g_wheelKeyCfg - 1); g_wheelKeyCfg[sizeof g_wheelKeyCfg - 1] = 0; char* c = strpbrk(g_wheelKeyCfg, ";#"); if (c) *c = 0; for (int i = (int)strlen(g_wheelKeyCfg) - 1; i >= 0 && (g_wheelKeyCfg[i] == ' ' || g_wheelKeyCfg[i] == '\t'); --i) g_wheelKeyCfg[i] = 0; }
             else if (!_stricmp(key, "Weapons")) g_weaponsOn = strtol(val, nullptr, 0) != 0;
         } else if (!_stricmp(sect, "Tags") && !_stricmp(key, "Block")) {
             char* s = val; g_nBlock = 0;
@@ -395,15 +499,16 @@ std::atomic<bool> g_ready{false};
 std::atomic<uintptr_t> g_playerPed{0};
 std::atomic<uint32_t> g_playerHandle{0x00460001u};
 bool player(float pos[3], uintptr_t* set, gear::Entity* current=nullptr) {
-    vhInit(N_PLAYER_PED_ID);
-    uint64_t* r = vhCall();
-    uint64_t ent[2] = {r[0], r[1]};
-    if (current) *current={ent[0],ent[1]};
-    if (!ent[0] && !ent[1]) return false;
-    vhInit(N_GET_ENTITY_COORDS); vhPush(ent[0]); vhPush(ent[1]); vhPush(0);
-    r = vhCall();
-    float v[4]; memcpy(v, r, 16); pos[0] = v[0]; pos[1] = v[1]; pos[2] = v[2];
-    *set = 0;
+    *set=0;
+    if(current)*current={};
+    vise_native_ctx_v1 call{};
+    if(!invoke(call,N_PLAYER_PED_ID,2)) return false;
+    uint64_t ent[2]={call.returns[0],call.returns[1]};
+    if(!ent[0]&&!ent[1])return false;
+    if(!invoke(call,N_GET_ENTITY_COORDS,2,ent[0],ent[1],0))return false;
+    memcpy(pos,call.returns,3*sizeof(float));
+    for(int i=0;i<3;++i)if(!std::isfinite(pos[i]))return false;
+    if(current)*current={ent[0],ent[1]};
     if (g_ready) {
         using E2P = uintptr_t (*)(const uint64_t*);
         using TC = uintptr_t (*)(uint32_t);
@@ -439,10 +544,13 @@ void log_tags(const char* why) {
 }
 
 volatile LONG g_togglePressed = 0, g_logPressed = 0;
-void on_key(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
-    if ((int)key != g_toggleKey || isUp || wasDown) return;
-    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) InterlockedExchange(&g_logPressed, 1);
-    else InterlockedExchange(&g_togglePressed, 1);
+void VISE_CALL on_key(void*,uint32_t key,int32_t down,uint32_t mods){
+    if(!down || (mods&VISE_KEY_MOD_REPEAT) || key!=unsigned(g_toggleKey)) return;
+    // beta.5: Ctrl + key toggles the mod, Ctrl + Shift + key logs the position. The key on its
+    // own does nothing, so it cannot clash with VODKA hotkeys (F6 = cursor lock there).
+    if(!(mods&VISE_KEY_MOD_CTRL) || (mods&VISE_KEY_MOD_ALT))return;
+    if(mods&VISE_KEY_MOD_SHIFT)InterlockedExchange(&g_logPressed,1);
+    else InterlockedExchange(&g_togglePressed,1);
 }
 
 struct Settings { uint32_t id, flags, flags2; };
@@ -502,7 +610,7 @@ void move_mask(uint32_t m[3]) {
     const uint32_t* e = (const uint32_t*)(g_base + RVA_ENGINE_SPRINT_MASK);
     for (int i = 0; i < 3; ++i) m[i] = kMoveMaskBase[i] | (e[i] == 0xFFFFFFFFu ? 0 : e[i]);
 }
-// Local F6 test build. Keep the game's current values before overriding them.
+// F6 restoration. Keep the game's current values before overriding them.
 // A fresh volume rebuild supersedes the previous snapshot. Repeated apply
 // calls must not replace a snapshot with the mod's own values.
 extern std::atomic<bool> g_active;
@@ -1094,29 +1202,49 @@ bool install_z66_hook() {
 }
 const bool kDiagnostics = false;   // release build: diagnostic hotkeys and per-3-second stats off
 void update_gear(gear::Window& state, gear::Entity entity, const float* pos) {
-    if (!g_gearOn || !vhPad || !g_ready.load()) return;
+    if (!g_gearOn || !g_ready.load()) return;
     if (!entity.valid()) { state={}; return; }
     const bool enabled=g_enabled.load();
     if (!enabled && !state.active) { state={}; return; }
     if (!(pos[0]>=-55 && pos[0]<=60 && pos[1]>=-1015 && pos[1]<=-880)) {
         state={}; return;
     }
-    vhInit(0xA89B909E4BE89767ull); vhPush(entity.a); vhPush(entity.b);
-    unsigned raw=static_cast<unsigned>(vhCall()[0]);
+    vise_native_ctx_v1 call{};
+    if(!invoke(call,0xA89B909E4BE89767ull,1,entity.a,entity.b))return;
+    unsigned raw=unsigned(call.returns[0]);
     unsigned id=gear::zone(raw,{pos[0],pos[1],pos[2]});
-    if (!id) { state={}; return; }
-    ControllerState pad{};
-    if (!vhPad(&pad)) pad.buttons=0;
-    vhInit(0x582C0998B0981713ull);
-    unsigned game=static_cast<unsigned>(vhCall()[0]);
-    auto action=gear::update(state,entity,id,enabled,pad.buttons,GetTickCount64(),game,
-        [](uint64_t h,auto... values){
-            vhInit(h);
-            (vhPush(static_cast<uint64_t>(values)),...);
-            vhCall();
+    static unsigned lastId=~0u;
+    if(id!=lastId){
+        logf("gear zone %u (raw interior %u) at %.2f %.2f %.2f",id,raw,pos[0],pos[1],pos[2]);
+        lastId=id;
+    }
+    if(!id){state={};return;}
+    if(!invoke(call,0x582C0998B0981713ull,1))return;
+    unsigned game=unsigned(call.returns[0]);
+    auto before=state;
+    bool ok=true;
+    const auto keys=buttons();
+    static bool wasHeld=false;
+    bool held=(keys&gear::lbMask)!=0;
+    if(held!=wasHeld){
+        logf("wheel (LB or key) %s in zone %u",held?"down":"up",id);
+        wasHeld=held;
+    }
+    auto action=gear::update(state,entity,id,enabled,keys,GetTickCount64(),game,
+        [&](uint64_t h,auto... values){
+            if(!invoke(call,h,0,values...))ok=false;
         });
-    if (action!=gear::None)
-        logf("gear: %s zone=%u interior=%u",action==gear::Clear?"clear":action==gear::Retry?"entry retry":"restore",id,raw);
+    if(!ok){
+        // Retry failed restores. Keep a partial clear eligible for restoration
+        // if LB is released before the next poll.
+        if(action==gear::Restore)state=before;
+        else if(action==gear::Clear || action==gear::Retry){
+            state.active=false;   // try the full clear again next poll
+        }
+        return;
+    }
+    if (action==gear::Clear || action==gear::Restore || (action==gear::Retry && held && before.wasHeld==false))
+        logf("gear: %s zone=%u interior=%u",action==gear::Clear?"clear (kept while in the home tower)":action==gear::Retry?"clear again (wheel opened)":"restore",id,raw);
 }
 
 // Called on the script thread with the movement overrides already disabled.
@@ -1148,7 +1276,7 @@ void undo_movement(const Undo& u,uintptr_t rec,uintptr_t motion,uintptr_t loco) 
         g_locoTramp((void*)loco,(void*)u.gameTune,0,0);
         tuned=*(const uintptr_t*)(loco+0x138)==u.gameTune;
     }
-    logf("F6 restore: rules=%u motion=%d jump/mantle=%d cap=%d tuning=%d",words,int(flags),int(intent),int(cap),int(tuned));
+    logf("toggle-off restore: rules=%u motion=%d jump/mantle=%d cap=%d tuning=%d",words,int(flags),int(intent),int(cap),int(tuned));
 }
 void toggle_movement(bool in,uintptr_t rec){
     const bool active=in && g_enabled.load() && g_ready.load();
@@ -1167,12 +1295,14 @@ void toggle_movement(bool in,uintptr_t rec){
     set_sprint_patch(active);
     if(restore.handle)undo_movement(restore,rec,player_comp(0x2c),player_comp(0x22));
 }
-void script_main() {
-    gear::Window gearState{};
-    bool lastIn = false; uintptr_t lastRec = 0;
-    Settings outside{0, 0, 0}; bool haveOutside = false;
-    DWORD lastSec = GetTickCount(); uint32_t writes = 0, fought = 0;
-    for (;;) {
+gear::Window gearState{};
+void script_frame() {
+    static bool lastIn=false;
+    static uintptr_t lastRec=0;
+    static Settings outside{};
+    static bool haveOutside=false;
+    static DWORD lastSec=GetTickCount(),writes=0,fought=0;
+    {
         if (InterlockedExchange(&g_togglePressed, 0)) {
             g_enabled = !g_enabled;
             notify(g_enabled ? "SprintJumpMantle: ON" : "SprintJumpMantle: OFF");
@@ -1316,17 +1446,35 @@ void script_main() {
             if (writes || hh) logf("override: %u script writes (%u undone by the game), %u writes at the apply hook in 3 s", writes, fought, hh);
             writes = 0; fought = 0; lastSec = now;
         }
-        vhWait(0);
+
     }
 }
 
-DWORD WINAPI init_thread(LPVOID) {
-    for (int i = 0; i < 1200 && !g_base; ++i) { g_base = (uintptr_t)GetModuleHandleW(kModule); if (!g_base) Sleep(500); }
-    if (!g_base) { logf("title image not found; idle"); return 0; }
+bool start_game(){
+    vise_target_image_info_v1 image{};
+    image.size=sizeof image;
+    auto known=(uintptr_t)GetModuleHandleW(kModule);
+    if(hostApi->target_image && hostApi->target_image(hostApi->ctx,&image)==VISE_OK){
+        if(!image.base_address || image.image_size < 0xABBEEF0ull){
+            logf("VISE target image too small for build 1.0.2.1");
+            initialized=true;
+            return false;
+        }
+        if(known && known!=image.base_address){logf("VISE image mismatch");initialized=true;return false;}
+        g_base=image.base_address;
+    }else g_base=known;
+    if(!g_base)return false;
     if (memcmp((void*)(g_base + RVA_ENTITY_TO_PTR), kEntToPtr, 5) || memcmp((void*)(g_base + RVA_COMP33), kComp33, 6) ||
         memcmp((void*)(g_base + RVA_SETTINGS_USE), kSettingsUse, 8)) {
         logf("game bytes differ from build 1.0.2.1; idle (nothing patched)");
         return 0;
+    }
+    instanceGuard=CreateMutexW(nullptr,FALSE,L"Local\\VIFreeMove");
+    if(!instanceGuard || GetLastError()==ERROR_ALREADY_EXISTS){
+        if(instanceGuard){CloseHandle(instanceGuard);instanceGuard=nullptr;}
+        logf("Another SprintJumpMantle instance is active or guard unavailable. No changes applied.");
+        notify("SprintJumpMantle duplicate - remove the older ASI and restart");
+        return false;
     }
     install_rebuild_hook();
     install_apply_hook();
@@ -1338,41 +1486,95 @@ DWORD WINAPI init_thread(LPVOID) {
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-    logf("ready: Pegassi Towers free movement 1.2.0, base %llx", (unsigned long long)g_base);
-    return 0;
+    logf("ready: Pegassi Towers free movement VISE 1.3.0, base %llx", (unsigned long long)g_base);
+    return true;
 }
 
-}  // namespace
-
-BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
-    // unloaded by a loader while the game keeps running (not at process exit): put the game's bytes back
-    if (reason == DLL_PROCESS_DETACH && !reserved) { restore_all_patches(); return TRUE; }
-    if (reason == DLL_PROCESS_ATTACH) {
-        HANDLE m = CreateMutexW(nullptr, TRUE, L"Local\\VIFreeMove");
-        if (m && GetLastError() == ERROR_ALREADY_EXISTS) return TRUE;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)&DllMain, &g_self);
-        InitializeCriticalSection(&g_cs);
-        GetModuleFileNameW(inst, g_dir, MAX_PATH);
-        wchar_t* s = wcsrchr(g_dir, L'\\'); if (s) s[1] = 0;
-        wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsSprintJumpMantle.log", g_dir);
-        g_log = _wfopen(path, L"w");
-        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0 local F6-2 loaded");
-        load_config();
-        HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
-        if (!vh) { logf("ViceHook.dll not loaded; idle"); return TRUE; }
-        auto reg = (FnScriptRegister)GetProcAddress(vh, "scriptRegister");
-        vhWait = (FnScriptWait)GetProcAddress(vh, "scriptWait");
-        vhInit = (FnNativeInit)GetProcAddress(vh, "nativeInit");
-        vhPush = (FnNativePush)GetProcAddress(vh, "nativePush64");
-        vhCall = (FnNativeCall)GetProcAddress(vh, "nativeCall");
-        vhNotify = (FnNotify)GetProcAddress(vh, "showNotification");
-        auto kb = (void (*)(void (*)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL)))GetProcAddress(vh, "keyboardHandlerRegister");
-        if (!reg || !vhWait || !vhInit || !vhPush || !vhCall) { logf("ViceHook exports missing; idle"); return TRUE; }
-        vhPad = (FnPad)GetProcAddress(vh, "getPadState");
-        logf("gear: %s",!g_gearOn?"disabled by INI":vhPad?"built in, LB enabled":"getPadState unavailable, movement only");
-        if (kb) kb(on_key);
-        CreateThread(nullptr, 0, init_thread, nullptr, 0, nullptr);
-        reg(g_self, script_main);
+void VISE_CALL tick(void*,double){
+    if(!hostApi)return;
+    if(!live){
+        static ULONGLONG next=0;
+        if(GetTickCount64()<next)return;
+        next=GetTickCount64()+2000;
+        int32_t present=0;
+        if(!hostApi->invoke_native || !hostApi->query_capability ||
+           hostApi->query_capability(hostApi->ctx,view("natives"),&present)!=VISE_OK || !present)return;
+        live=true;
+        logf("VISE natives available");
     }
+    if(!initialized){
+        static ULONGLONG nextCheck=0;
+        if(GetTickCount64()<nextCheck)return;
+        nextCheck=GetTickCount64()+1000;
+        if(!start_game()){
+            if(g_base) initialized=true; // recognized image but incompatible build
+            return;
+        }
+        initialized=true;
+    }
+    if(!g_ready.load())return;
+    if(!vise_handle_valid(keyId)){
+        static bool last=false;
+        DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+        bool down=(GetAsyncKeyState(g_toggleKey)&0x8000)!=0;
+        if(pid==GetCurrentProcessId() && down && !last)
+            on_key(nullptr,g_toggleKey,1,((GetAsyncKeyState(VK_CONTROL)&0x8000)?VISE_KEY_MOD_CTRL:0)|((GetAsyncKeyState(VK_SHIFT)&0x8000)?VISE_KEY_MOD_SHIFT:0)|((GetAsyncKeyState(VK_MENU)&0x8000)?VISE_KEY_MOD_ALT:0));
+        last=down;
+    }
+    script_frame();
+}
+} // namespace
+
+BOOL WINAPI DllMain(HINSTANCE inst,DWORD reason,LPVOID){
+    if(reason==DLL_PROCESS_ATTACH)g_self=inst;
     return TRUE;
+}
+
+VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
+    if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
+    if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
+    if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("1.3.0"),view("timmyty")};
+    // Only acquire the gameplay guard once VISE has matched the title.
+    hostApi=host;
+    auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
+    if(status!=VISE_OK){
+        hostApi=nullptr;
+        return status;
+    }
+    InitializeCriticalSection(&g_cs);
+    GetModuleFileNameW(g_self,g_dir,MAX_PATH);
+    wchar_t* slash=wcsrchr(g_dir,L'\\');if(slash)slash[1]=0;
+    wchar_t path[MAX_PATH]{};
+    swprintf(path,MAX_PATH,L"%lsSprintJumpMantle.log",g_dir);
+    g_log=_wfopen(path,L"w");
+    load_config();
+    resolve_wheel_key();
+    if(host->register_key && host->unregister_key &&
+       host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
+    if(g_notifyOn && host->register_hud && host->unregister_hud &&
+       host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
+    logf("SprintJumpMantle 1.3.0 VISE %u.%u, keyboard=%s HUD=%s gear=%d weapons=%d, waiting for natives",
+        host->abi_major,host->abi_minor,keyId.id?"VISE":"poll",hudId.id?"on":"off",int(g_gearOn),int(g_weaponsOn));
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 1.3.0 initialized for VISE"));
+    return VISE_OK;
+}
+
+VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host){
+    if(!hostApi || host!=hostApi)return;
+    host->unregister_tick(host->ctx,tickId);
+    if(keyId.id)host->unregister_key(host->ctx,keyId);
+    if(hudId.id)host->unregister_hud(host->ctx,hudId);
+    g_enabled=false;
+    g_active=false;
+    if(g_ready.exchange(false)){
+        set_sprint_patch(false);
+        restore_all_patches();
+    }
+    logf("VISE shutdown");
+    if(g_log){fclose(g_log);g_log=nullptr;}
+    DeleteCriticalSection(&g_cs);
+    if(instanceGuard){CloseHandle(instanceGuard);instanceGuard=nullptr;}
+    hostApi=nullptr;live=initialized=false;g_base=0;
+    tickId={};hudId={};keyId={};gearState={};g_zones.clear();
 }

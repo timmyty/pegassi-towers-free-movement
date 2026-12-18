@@ -23,17 +23,22 @@ inline bool home(unsigned id,Vector3 p){
 // Outdoor penthouse rooms can report zero for both player and camera.
 inline unsigned zone(unsigned raw,Vector3 p){
     if(home(raw,p))return raw;
-    if(raw==0 && p.x>=-40 && p.x<=40 && p.y>=-990 && p.y<=-905 &&
-       p.z>=181 && p.z<=195)return penthouse;
+    // beta.4: the whole home tower footprint at penthouse height (balconies reach y -904.7,
+    // the helipad stairs z 196). Only the penthouse and its roof exist at these heights.
+    if(raw==0 && p.x>=-55 && p.x<=60 && p.y>=-1015 && p.y<=-880 &&
+       p.z>=175 && p.z<=235)return penthouse;
     return 0;
 }
 
 struct Window {
     Entity owner{};
     unsigned interior=0,entered=0;
-    uint64_t heldSince=0,lastHeld=0;
-    bool active=false;
-    unsigned retry=0;
+    uint64_t lastClear=0;
+    bool active=false,wasHeld=false;
+    // beta.3: keep the home gear entries cleared for as long as the player is in the home
+    // lobby or penthouse. Clearing only while LB was held left the wheel greyed whenever the
+    // wheel built its gear page before the clear landed, or the tower re-applied its entries
+    // (balcony / room changes), so Show and Hide worked only some of the time.
     Action step(Entity e,unsigned id,bool held,uint64_t now,unsigned game){
         // The property script disposes of its own entries on exit. Never add
         // a restriction on the street or transfer one to a different player.
@@ -41,30 +46,15 @@ struct Window {
         if(e!=owner||interior!=id){
             *this={};owner=e;interior=id;entered=game;
         }
-        if(!held){
-            heldSince=0;
-            if(active&&now-lastHeld>=600){active=false;return Restore;}
-            return None;
-        }
-        lastHeld=now;
-        if(!heldSince)heldSince=now;
-        const unsigned age=game-entered;
-        // Short presses also select weapons. Wait for a held LB.
-        if(!active){
-            if(now-heldSince<140)return None;
-            active=true;retry=0;
-            while(retry<3&&age>=delays[retry])++retry;
-            return Clear;
-        }
-        // The tower may apply its entries after the interior changes in
-        // slow motion. Retry only during the first 1.2 game seconds.
-        if(retry<3&&age>=delays[retry]){
-            do{++retry;}while(retry<3&&age>=delays[retry]);
-            return Retry;
-        }
+        const bool press=held&&!wasHeld;
+        wasHeld=held;
+        if(!active){active=true;lastClear=now;return Clear;}
+        // Clear again the moment the wheel opens, and every refresh interval in case the
+        // tower applied its entries again.
+        if(press||now-lastClear>=refresh){lastClear=now;return Retry;}
         return None;
     }
-    static constexpr unsigned delays[]={250,600,1200};
+    static constexpr unsigned refresh=500;
 };
 
 template<class Send>
@@ -86,12 +76,12 @@ template<class Send>
 Action update(Window& state, Entity entity, unsigned id, bool enabled,
               unsigned buttons, uint64_t now, unsigned game, Send send) {
     Action action;
-    if (!enabled && state.active && state.interior==id && !(entity!=state.owner)) {
-        state.active=false;
-        state.heldSince=0;
-        action=Restore;
+    if (!enabled) {
+        // F6 off: put the tower's entries back if we removed them in this room.
+        action=(state.active && state.interior==id && !(entity!=state.owner))?Restore:None;
+        state={};
     } else {
-        action=state.step(entity,id,enabled && (buttons&lbMask),now,game);
+        action=state.step(entity,id,(buttons&lbMask)!=0,now,game);
     }
     apply(action,send);
     return action;

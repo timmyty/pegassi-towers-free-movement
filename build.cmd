@@ -8,11 +8,11 @@ if errorlevel 1 exit /b 1
 build\gear-test.exe
 if errorlevel 1 exit /b 1
 for %%t in (bridge restore) do (
-    cl %FLAGS% tests\%%t.cpp /Fobuild\%%t.obj /Febuild\%%t.exe user32.lib winmm.lib
+    cl %FLAGS% tests\%%t.cpp /Fobuild\%%t.obj /Febuild\%%t.exe xinput.lib user32.lib winmm.lib
     if errorlevel 1 exit /b 1
     build\%%t.exe
     if errorlevel 1 exit /b 1
 )
-cl %FLAGS% /LD src\SprintJumpMantle.cpp /Fobuild\SprintJumpMantle.obj user32.lib winmm.lib /link /out:build\SprintJumpMantle.asi
+cl %FLAGS% /LD src\SprintJumpMantle.cpp /Fobuild\SprintJumpMantle.obj xinput.lib user32.lib winmm.lib /link /implib:build\SprintJumpMantle.lib /out:build\SprintJumpMantle.asi
 if errorlevel 1 exit /b 1
-dumpbin /dependents build\SprintJumpMantle.asi
+dumpbin /exports /dependents build\SprintJumpMantle.asi
