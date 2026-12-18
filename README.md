@@ -8,8 +8,7 @@ mantling. This mod lifts those limits so you move the same way you do on the str
 - **Sprint** (stamina drains as normal) in the lobby and the penthouse
 - **Jump**, including off the balconies
 - **Mantle** / climb over countertops and the shorter balcony railings
-- **Weapons, body armor and parachute**: the weapon wheel and the gear Show options work in
-  your home tower too (can be turned off with `Weapons = 0`)
+- **Weapons**: the weapon wheel works in your home tower too (can be turned off with `Weapons = 0`)
 
 It covers both Pegassi Towers: your home tower (lobby and penthouse) and the south tower.
 Everywhere else the game is unchanged.
@@ -47,7 +46,7 @@ The key can be changed in `freemove.ini` (`ToggleKey`).
 | `Enabled` | 1 | Mod on at start |
 | `ToggleKey` | 0x75 (F6) | On/off key |
 | `Settings` | mask | `mask` lifts only the movement limits; `street` copies the street's whole movement settings (1.0 behaviour) |
-| `Weapons` | 1 | Also allow weapons, body armor and parachute in the zones |
+| `Weapons` | 1 | Also allow weapons in the zones |
 | `Notifications` | 1 | On-screen messages |
 
 ## Adding another building
@@ -66,6 +65,8 @@ the positions in `freemove.log`, and add a box around them as `Zone3`, `Zone4`, 
 ## Known limits
 
 - Some tall balcony railings can't be mantled; the game marks them as not climbable.
+- Gear Show/Hide (parachute, body armor) is still greyed out inside the home tower; the game
+  decides that separately and this version does not change it.
 - Made and tested for the two Pegassi Towers only.
 
 ## Build
@@ -85,7 +86,7 @@ Inside a zone the mod, for your character only:
 - clears the movement-limit bits of the movement-settings record (the record the game rebuilds
   every frame from placed map volumes) and the motion flags mirrored from it
 - with `Weapons = 1`, hides the home tower's movement-rule volumes (component type 0x8C) from the
-  game's volume lookup, which also lifts its no-weapons and no-gear rules
+  game's volume lookup, which also lifts its no-weapons rule
 - keeps the street movement profile and the street locomotion tuning (the tower's own tuning
   caps the move speed below sprint)
 - opens the game's "inside an interior" checks for sprint, jump and mantle
@@ -105,7 +106,7 @@ Indoors feature. This mod's code is its own.
 
 ## Changelog
 
-- **1.1.2**: Weapons, body armor and parachute allowed in the home tower (`Weapons` setting);
+- **1.1.2**: Weapons allowed in the home tower (`Weapons` setting);
   only the movement bits are cleared now (`Settings = mask`; `street` keeps the 1.0 behaviour);
   scripted walk-speed cap cleared; home tower zone 10 m wider at the front doors; patch sites
   that look hooked by another mod are left alone; patches are undone if the plugin is unloaded.
