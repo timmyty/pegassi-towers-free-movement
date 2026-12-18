@@ -1,41 +1,33 @@
-# SprintJumpMantle 1.2.0 · Pegassi Towers
+# SprintJumpMantle 1.2.0 — Gear and Weapons Unlocked at the Pegassi Towers Safehouse
 
-Use the original **LB → Gear** wheel in the home tower lobby and penthouse. Choose **Show** or **Hide** for Parachute and Body Armor, or **Put on** and **Take off** for the Bandana. No extra hotkeys or setup.
+Unlock gear and weapons in the Pegassi Towers safehouse lobby and penthouse. Hold **LB** to use the original weapon wheel or switch to **Gear** to show or hide your Parachute and Body Armor, or put on and take off your Bandana. You still need to own the items.
 
-This single-player GTA VI package includes two independent ViceHook plugins.
+Sprint, jump and mantle in both Pegassi Towers. Jump off the balcony, climb counters and vault shorter railings. Some tall railings remain unclimbable.
 
-- **GearLight.asi** enables the gear controls in the home lobby and penthouse, including balcony areas where the game can report an outdoor location.
-- **SprintJumpMantle.asi** keeps the movement and weapon features from 1.1.3. Sprint with normal stamina drain, jump off balconies and climb counters and shorter railings in both Pegassi Towers. The weapon wheel also works in the home tower.
+**Requires [ViceHook](https://github.com/0x000NULL/vicehook) with controller support.** This ASI uses ViceHook. VISE and SixCore are not required. Tested with ViceHook 0.11.0, an Xbox-style controller and single-player GTA VI Xbox Series build 1.0.2.1 under VODKA.
 
-## Requirements
+## What's new in 1.2.0
 
-- GTA VI, Xbox Series build **1.0.2.1** running under VODKA, single player only.
-- [ViceHook](https://github.com/0x000NULL/vicehook) with controller support (`getPadState`). Tested with 0.11.0 and an Xbox-style controller. SixCore is optional and only used for development.
+- Gear controls are now built into `SprintJumpMantle.asi`, including on the home penthouse balconies. No separate GearLight download or extra hotkeys.
+- **F6** toggles the entire mod and restores the movement limits when disabled.
+- Gear and weapons default to on. Set `Gear = 0` or `Weapons = 0` under `[General]` in `SprintJumpMantle.ini` to disable either feature.
 
 ## Install or upgrade
 
-1. Close the game. Download **SprintJumpMantle-1.2.0.zip** from [Releases](https://github.com/timmyty/pegassi-towers-free-movement/releases).
-2. Copy the files **inside** the ZIP's `mods` folder into your ViceHook mods folder. Use the upgrade instructions below if you already have the mod.
-3. Start the game normally. Hold LB, select Gear and use the usual on-screen prompts. Avoid Insert to reload, which can hang the game on the tested setup.
-
-| Existing installation | What to copy |
-| --- | --- |
-| 1.1.3 | Add only `GearLight.asi`. Keep your movement plugin and settings. |
-| 1.0.0 or 1.1.2 | Move `freemove.asi` out of the mods folder. Copy both new ASIs. Leave your old `freemove.ini` in place and skip the new INI so the movement plugin can migrate your settings. |
-| Earlier GearLight test | Replace `GearLight.asi`. Keep only one active copy. |
-| Gear controls only | Copy just `GearLight.asi`. |
-
-To disable GearLight, close the game and move `GearLight.asi` out of the mods folder. To uninstall the full package, also remove `SprintJumpMantle.asi`. You can keep your INI for later. Both plugins write logs next to their ASIs.
+1. Close the game. Download **SprintJumpMantle-1.2.0.zip**.
+2. For a fresh install, copy the contents of the ZIP's `mods` folder into your ViceHook mods folder. For an upgrade, replace **SprintJumpMantle.asi** and keep your existing INI.
+3. Move any old `GearLight.asi` or `freemove.asi` out of the mods folder. If you only have `freemove.ini`, leave it in place and skip the bundled INI so your settings migrate.
+4. Start the game normally. Avoid reloading with Insert, which can hang the game on the tested setup.
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
 | Hold LB → Gear | Use the game's gear actions in the home tower |
-| F6 | Toggle movement and weapons only |
+| F6 | Toggle movement, weapons and gear together |
 | Ctrl+F6 | Write your position to `SprintJumpMantle.log` for adding zones |
 
-Change F6 with `ToggleKey` in `SprintJumpMantle.ini`. GearLight works independently of that key and the movement INI.
+Change F6 with `ToggleKey` in `SprintJumpMantle.ini`.
 
 ## Settings (`SprintJumpMantle.ini`)
 
@@ -45,6 +37,7 @@ Change F6 with `ToggleKey` in `SprintJumpMantle.ini`. GearLight works independen
 | `ToggleKey` | 0x75 (F6) | On/off key |
 | `Settings` | mask | `mask` lifts only the movement limits; `street` copies the street's whole movement settings (1.0 behaviour) |
 | `Weapons` | 1 | Also allow weapons in the zones |
+| `Gear` | 1 | Enable gear actions in the home tower |
 | `Notifications` | 1 | On-screen messages |
 
 ## Adding another building
@@ -62,28 +55,20 @@ the positions in `SprintJumpMantle.log`, and add a box around them as `Zone3`, `
 
 ## Known limits
 
-- GearLight detects a held LB, which can also open other wheel pages. It leaves item ownership and other game requirements in place.
+- The gear feature detects a held LB, which can also open other wheel pages. It leaves item ownership and other game requirements in place.
 - The home penthouse has a position-based fallback for locations that report interior zero. It can include nearby open air at penthouse height. It excludes the street below.
 - Some tall railings are marked as unclimbable by the game.
-- Use the listed game build. Only the movement plugin checks the executable version before applying its changes.
+- Use the listed game build. The tested ASI identifies itself as 1.2.0 local F6-2 in the log.
 
 ## Build
 
-Run `./build.sh` with MinGW-w64 to build the unchanged SprintJumpMantle 1.1.3 movement component.
-
-For GearLight, open an x64 Visual Studio Developer Command Prompt with C++17 support. Point the build script at the ViceHook SDK directory containing `inc` and `lib`.
-
-```bat
-build-gear.cmd "C:\path\to\vicehook-sdk"
-```
-
-The command runs the offline tests and builds `build\GearLight.asi`. The tests exercise location detection, LB timing, player changes, retries and the clear/restore calls. They do not launch the game.
+Run `build.cmd` from an x64 Visual Studio Developer Command Prompt with C++17 support. It runs the offline gear, ViceHook integration and movement restoration tests before building `build\SprintJumpMantle.asi`.
 
 ## How it works
 
-GearLight temporarily removes two home tower restrictions after LB has been held for 140 ms. The original wheel handles the actual actions. If the player stays in the same location, the plugin requests restoration 600 ms after release. On exit, the game handles cleanup. `GearLight.log` records the detected location and requests. The tested build identifies itself as `Light27`.
+[Gear controls](src/Gear.h) temporarily lift two home tower restrictions while you hold LB. The game handles the wheel and checks which items you own.
 
-The movement plugin makes the following changes for your character inside a configured zone.
+The plugin makes the following changes for your character inside a configured zone.
 
 - clears the movement-limit bits of the movement-settings record (the record the game rebuilds
   every frame from placed map volumes) and the motion flags mirrored from it
@@ -95,7 +80,7 @@ The movement plugin makes the following changes for your character inside a conf
 - hides the penthouse map zones (component type 0xA3) that cap sprint
 - clears a scripted walk-speed cap if one is set
 
-See [the movement source](src/SprintJumpMantle.cpp) and [GearLight source](src/GearLight.cpp) for implementation details.
+See [the movement source](src/SprintJumpMantle.cpp) and [gear source](src/Gear.h) for implementation details.
 
 ## Credits
 
@@ -107,7 +92,7 @@ Indoors feature. This mod's code is its own.
 
 ## Changelog
 
-- **1.2.0** adds GearLight for Parachute, Body Armor and Bandana in the home lobby and penthouse. Includes a balcony location fallback and supports controller input while the game remains visible behind another window. The movement component is unchanged.
+- **1.2.0** combines gear, weapons and movement in one ViceHook ASI. F6 now restores penthouse movement limits when toggled off.
 
 - **1.1.3**: Renamed for easier finding: the plugin is `SprintJumpMantle.asi`, the settings file
   `SprintJumpMantle.ini` and the log `SprintJumpMantle.log`. An existing `freemove.ini` is copied over on

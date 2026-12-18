@@ -1,5 +1,5 @@
-#define REPLAY
-#include "../src/GearLight.cpp"
+#include "../src/Gear.h"
+#include <cstdio>
 #include <cassert>
 #include <initializer_list>
 using namespace gear;
@@ -64,5 +64,20 @@ int main(){
     for(auto a:{None,Clear,Retry,Restore}){
         current=a;calls=0;apply(a,check);assert(calls==(a==None?0u:2u));
     }
+    Window integrated{};
+    auto tick=[&](bool on,unsigned pad,unsigned t,Action expected){
+        current=expected;calls=0;
+        auto result=update(integrated,e,penthouse,on,pad,t,t,check);
+        assert(result==expected && calls==(expected==None?0u:2u));
+    };
+    tick(false,256,50,None);
+    tick(true,0,100,None);
+    tick(true,256,2000,None);
+    tick(true,0x1100,2140,Clear);
+    tick(false,256,2150,Restore);
+    tick(false,256,2600,None);
+    tick(true,256,3000,None);
+    tick(true,256,3200,Clear);
+    tick(true,0,3800,Restore);
     puts("Scope, LB timing, owner, exit, paired clears, retries and restores passed");
 }

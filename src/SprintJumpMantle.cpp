@@ -1,4 +1,4 @@
-// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3  (file: SprintJumpMantle.asi)
+// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0  (file: SprintJumpMantle.asi)
 // Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, loaded by ViceHook).
 // Inside the Pegassi Towers zones (home and south tower) it lifts the safehouse movement limits: sprint, jump
 // (incl. off balconies) and mantle in the lobby and the penthouse. F6 toggles it.
@@ -15,6 +15,7 @@
 //   same placed volumes (component type 0x8C) read by a second system (caller title+0x3CB7606).
 //   With "Weapons = 1" the volume lookup title+0x4F93D60 answers "none" for type 0x8C inside the
 //   zones, so the towers behave like the south tower (no safehouse rules at all).
+// 1.2.0: built-in controller Gear wheel support for the home lobby and penthouse.
 // 1.1.3: renamed: the plugin is SprintJumpMantle.asi, settings SprintJumpMantle.ini, log SprintJumpMantle.log.
 //   An existing freemove.ini is copied to SprintJumpMantle.ini on first start. No behaviour change.
 // The notes below are the development history (versions 0.1-0.29).
@@ -133,9 +134,17 @@
 //   sees street rules. Leaving the zone stops the override; the game restores its own
 //   values on its next update. F6 toggles, Ctrl+F6 logs position and the current record.
 //
-// Build: x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o freemove.asi freemove.cpp
+// Build: x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s -o SprintJumpMantle.asi src/SprintJumpMantle.cpp -lwinmm
 
+#define NOMINMAX
 #include <windows.h>
+#include "Gear.h"
+#ifdef _MSC_VER
+#include <intrin.h>
+#define SJM_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define SJM_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -166,6 +175,16 @@ bool g_streetMode = false;
 // 1.1.1: Weapons = 1 also drops every tower-only rule bit (bits the street record does not have),
 // which is where the home tower keeps its no-weapons rule; 0 keeps the game's indoor weapon rules
 bool g_weaponsOn = true;
+bool g_gearOn = true;
+// ViceHook getPadState ABI. Resolve at runtime so older loaders can still run movement.
+struct ControllerState {
+    WORD buttons;
+    BYTE leftTrigger, rightTrigger;
+    SHORT thumbLX, thumbLY, thumbRX, thumbRY;
+};
+static_assert(sizeof(ControllerState)==12, "ViceHook pad layout");
+using FnPad = BOOL (*)(ControllerState*);
+FnPad vhPad=nullptr;
 struct Zone { float x0, y0, z0, x1, y1, z1; char name[64]; };
 std::vector<Zone> g_zones;
 bool g_everywhere = false, g_notifyOn = true;
@@ -231,7 +250,7 @@ void write_default_ini(const wchar_t* path) {
     FILE* f = _wfopen(path, L"w");
     if (!f) return;
     fputs(
-        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3\n"
+        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0\n"
         "; Read at game start.\n"
         "[General]\n"
         "Enabled = 1\n"
@@ -245,6 +264,8 @@ void write_default_ini(const wchar_t* path) {
         "Settings = mask\n"
         "; 1 = also allow weapons inside the zones (the home tower forbids them); 0 = keep the game's rule.\n"
         "Weapons = 1\n"
+        "; Enable LB Gear in the home lobby and penthouse.\n"
+        "Gear = 1\n"
         "\n"
         "[Tags]\n"
         "; Tags on the player that the game's movement code treats as restrictions. Inside the\n"
@@ -288,6 +309,7 @@ void load_config() {
             else if (!_stricmp(key, "Everywhere")) g_everywhere = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Notifications")) g_notifyOn = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Settings")) g_streetMode = (_strnicmp(val, "street", 6) == 0);
+            else if (!_stricmp(key, "Gear")) g_gearOn = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Weapons")) g_weaponsOn = strtol(val, nullptr, 0) != 0;
         } else if (!_stricmp(sect, "Tags") && !_stricmp(key, "Block")) {
             char* s = val; g_nBlock = 0;
@@ -372,10 +394,11 @@ std::atomic<bool> g_ready{false};
 
 std::atomic<uintptr_t> g_playerPed{0};
 std::atomic<uint32_t> g_playerHandle{0x00460001u};
-bool player(float pos[3], uintptr_t* set) {
+bool player(float pos[3], uintptr_t* set, gear::Entity* current=nullptr) {
     vhInit(N_PLAYER_PED_ID);
     uint64_t* r = vhCall();
     uint64_t ent[2] = {r[0], r[1]};
+    if (current) *current={ent[0],ent[1]};
     if (!ent[0] && !ent[1]) return false;
     vhInit(N_GET_ENTITY_COORDS); vhPush(ent[0]); vhPush(ent[1]); vhPush(0);
     r = vhCall();
@@ -479,21 +502,55 @@ void move_mask(uint32_t m[3]) {
     const uint32_t* e = (const uint32_t*)(g_base + RVA_ENGINE_SPRINT_MASK);
     for (int i = 0; i < 3; ++i) m[i] = kMoveMaskBase[i] | (e[i] == 0xFFFFFFFFu ? 0 : e[i]);
 }
-void fix_record(uintptr_t rec) {
-    if (g_streetMode) {
-        *(volatile uint32_t*)(rec + 0x18) = g_streetId;
-        *(volatile uint32_t*)(rec + 0x1C) = g_streetFlags;
-        *(volatile uint32_t*)(rec + 0x20) = g_streetFlags2;
-        for (int o = 0x48; o < 0x58; o += 4) *(volatile uint32_t*)(rec + o) = 0;
-        return;
+// Local F6 test build. Keep the game's current values before overriding them.
+// A fresh volume rebuild supersedes the previous snapshot. Repeated apply
+// calls must not replace a snapshot with the mod's own values.
+extern std::atomic<bool> g_active;
+struct SavedWord {
+    uint32_t original=0, applied=0;
+    void write(volatile uint32_t& word,uint32_t value,bool fresh=false) {
+        const uint32_t old=word;
+        if(fresh || old!=applied) original=old;
+        applied=value;
+        if(old!=value) word=value;
     }
-    uint32_t m[3]; move_mask(m);
-    const uint32_t street[3] = {g_streetId, g_streetFlags, g_streetFlags2};
-    for (int i = 0; i < 3; ++i) {
-        volatile uint32_t* w = (volatile uint32_t*)(rec + 0x18 + 4 * i);
-        uint32_t v = *w, n = v & ~m[i];
-        if (g_weaponsOn) n &= street[i];          // keep only rules the street has too
-        if (n != v) *w = n;
+    bool undo(volatile uint32_t& word) const {
+        if(original==applied || word!=applied) return false;
+        word=original;return true;
+    }
+};
+constexpr unsigned ruleOffsets[]={0x18,0x1c,0x20,0x48,0x4c,0x50,0x54};
+struct Undo {
+    uint32_t handle=0;
+    uintptr_t record=0,motion=0,capOwner=0,tuningOwner=0,gameTune=0,modTune=0;
+    uint32_t tuneId=0, capValue=0;
+    uint8_t capEnabled=0;
+    SavedWord rules[7]{},flags{};
+};
+Undo pending;
+SRWLOCK undoLock=SRWLOCK_INIT;
+struct UndoGuard {
+    UndoGuard(){AcquireSRWLockExclusive(&undoLock);}
+    ~UndoGuard(){ReleaseSRWLockExclusive(&undoLock);}
+};
+bool tracking(){
+    return g_active.load() && pending.handle==g_playerHandle.load();
+}
+void fix_record(uintptr_t rec,bool rebuilt=false) {
+    UndoGuard lock;
+    if(!tracking())return;
+    const bool fresh=rebuilt || pending.record!=rec;
+    pending.record=rec;
+    uint32_t m[3]{};if(!g_streetMode)move_mask(m);
+    const uint32_t street[3]={g_streetId,g_streetFlags,g_streetFlags2};
+    for(int i=0;i<(g_streetMode?7:3);++i) {
+        auto& word=*(volatile uint32_t*)(rec+ruleOffsets[i]);
+        uint32_t next=0;
+        if(i<3){
+            next=g_streetMode?street[i]:(word & ~m[i]);
+            if(g_weaponsOn)next&=street[i];
+        }
+        pending.rules[i].write(word,next,fresh);
     }
 }
 std::atomic<uint32_t> g_outId{0}, g_outFlags{0}, g_outFlags2{0};
@@ -505,7 +562,21 @@ const uint8_t kApply[14] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55
 using ApplyFn = uint64_t (*)(void*);
 ApplyFn g_applyTramp = nullptr;
 std::atomic<uint32_t> g_bitsHits{0};
-bool g_bitsForced = false;
+struct IntentBits {
+    uintptr_t owner=0;
+    uint8_t added=0;
+    void allow(uintptr_t who, volatile uint8_t& value) {
+        if(owner!=who){owner=who;added=0;}
+        added|=uint8_t(~value & 3);
+        if(added) value|=3;
+    }
+    bool restore(uintptr_t who,volatile uint8_t& value) {
+        bool changed=who==owner && (value&added);
+        if(changed)value&=uint8_t(~added);
+        owner=0;added=0;return changed;
+    }
+};
+IntentBits forced;
 using ITFn = uint64_t (*)(uint32_t, uint32_t);
 ITFn g_itTramp = nullptr;
 uint64_t apply_hook(void* intent) {
@@ -520,8 +591,11 @@ uint64_t apply_hook(void* intent) {
                 uint32_t loc = *(const uint32_t*)(ped + 0xA0);
                 inInterior = (g_itTramp(loc, loc >> 16) & 0xFF) != 0;
             }
-            if (g_active.load(std::memory_order_relaxed) && inInterior) { if ((*b441 & 3) != 3) { *b441 |= 3; g_bitsHits++; } g_bitsForced = true; }
-            else if (g_bitsForced) { *b441 &= ~3; g_bitsForced = false; }
+            UndoGuard lock;
+            if(tracking() && inInterior){
+                if((*b441&3)!=3)g_bitsHits++;
+                forced.allow((uintptr_t)intent,*b441);
+            }else if(forced.owner)forced.restore((uintptr_t)intent,*b441);
         }
     }
     if (g_active.load(std::memory_order_relaxed)) {
@@ -539,7 +613,12 @@ uint64_t apply_hook(void* intent) {
         uintptr_t ped = *(const uintptr_t*)((uintptr_t)intent + 0x450);
         if (ped && *(const uint32_t*)(ped + 0x9C) == g_playerHandle.load(std::memory_order_relaxed)) {
             volatile uint32_t* f = (volatile uint32_t*)((uintptr_t)intent - 0x1730 + 0x16C);
-            uint32_t v = *f; if (v & kMotionCapMask) *f = v & ~kMotionCapMask;
+            UndoGuard lock;
+            if(tracking()){
+                const uintptr_t motion=(uintptr_t)intent-0x1730;
+                pending.flags.write(*f,*f & ~kMotionCapMask,pending.motion!=motion);
+                pending.motion=motion;
+            }
         }
     }
     return r;
@@ -564,7 +643,7 @@ bool install_apply_hook() {
 std::atomic<uint32_t> g_rebuildHits{0};
 extern "C" void rebuild_fix(uintptr_t rec) {
     if (rec && rec == g_playerRec.load(std::memory_order_relaxed) && g_active.load(std::memory_order_relaxed)) {
-        fix_record(rec);
+        fix_record(rec,true);
         g_rebuildHits.fetch_add(1, std::memory_order_relaxed);
     }
 }
@@ -703,7 +782,10 @@ void check_gates() {
 }
 void set_sprint_patch(bool on) {
     if (on == g_sprintPatched) return;
-    for (auto& g : g_gates) {
+    // Release in reverse order to keep the saved patch list balanced.
+    const int total=int(sizeof(g_gates)/sizeof(g_gates[0]));
+    for(int i=0;i<total;++i){
+        auto& g=g_gates[on?i:total-1-i];
         if (!g.ok) continue;
         uint8_t* p = (uint8_t*)(g_base + g.rva);
         DWORD old; VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old);
@@ -742,12 +824,12 @@ uint64_t it_hook(uint32_t loc, uint32_t hi) {
     uint64_t r = g_itTramp(loc, hi);
     if ((r & 0xFF) && g_counting.load(std::memory_order_relaxed)) {
         uintptr_t ped = g_playerPed.load(std::memory_order_relaxed);
-        if (ped && loc == *(const uint32_t*)(ped + 0xA0)) count_caller((uint64_t)__builtin_return_address(0) - g_base);
+        if (ped && loc == *(const uint32_t*)(ped + 0xA0)) count_caller((uint64_t)SJM_RETURN_ADDRESS() - g_base);
     }
     if ((r & 0xFF) && g_active.load(std::memory_order_relaxed)) {
         uintptr_t ped = g_playerPed.load(std::memory_order_relaxed);
         if (ped && loc == *(const uint32_t*)(ped + 0xA0)) {
-            uint64_t ca = (uint64_t)__builtin_return_address(0) - g_base;
+            uint64_t ca = (uint64_t)SJM_RETURN_ADDRESS() - g_base;
             int n = g_byN.load(std::memory_order_acquire);
             for (int i = 0; i < n; ++i) if (g_byList[i] == ca) { g_byHits.fetch_add(1, std::memory_order_relaxed); return 0; }
         }
@@ -857,13 +939,21 @@ uintptr_t sprint_tuning() {
     if (!scanned) { scanned = true; g = find_sprint_tuning(); if (g) g_goodTuning = g; }
     return g;
 }
+void remember_tuning(uintptr_t component,uintptr_t original,uintptr_t replacement) {
+    UndoGuard lock;
+    if(!tracking() || !original || original==replacement)return;
+    pending.tuningOwner=component;
+    pending.gameTune=original;
+    pending.modTune=replacement;
+    pending.tuneId=*(const uint32_t*)original;
+}
 uint64_t loco_hook(void* comp, void* tuning, uint64_t a3, uint64_t a4) {
     if (is_player_comp(comp)) {
         uintptr_t t = (uintptr_t)tuning;
         if (t && tuning_max(t) >= 3.0f) g_goodTuning = t;                  // learn
         else if (g_active.load(std::memory_order_relaxed)) {
             uintptr_t g = g_goodTuning.load();
-            if (g) { tuning = (void*)g; a3 = 0; g_locoHits++; }
+            if (g) { remember_tuning((uintptr_t)comp,t,g); tuning = (void*)g; a3 = 0; g_locoHits++; }
         }
     }
     return g_locoTramp(comp, tuning, a3, a4);
@@ -895,6 +985,7 @@ void apply_default_tuning() {
     uintptr_t g = sprint_tuning();
     if (!g) return;
     logf("applying sprint locomotion tuning %llx (was %llx, max %.1f)", (unsigned long long)g, (unsigned long long)cur, tuning_max(cur));
+    remember_tuning(c34,cur,g);
     g_locoTramp((void*)c34, (void*)g, 0, 0);
 }
 // ---- zone log (diagnostic) ----------------------------------------------------------------------
@@ -937,7 +1028,7 @@ uint64_t zone_hook(uint32_t count, void** arr, uint32_t type) {
                 uint64_t z = 0;
                 if (!e.key.compare_exchange_strong(z, key)) { if (z == key) { e.cnt++; if (r) e.found++; return r; } continue; }
                 e.arr = (uint64_t)(uintptr_t)arr; e.type = type; e.n = count; e.cnt = 1; e.found = r ? 1 : 0;
-                e.caller = (uint64_t)__builtin_return_address(0) - g_base; e.nt = 0;
+                e.caller = (uint64_t)SJM_RETURN_ADDRESS() - g_base; e.nt = 0;
                 uintptr_t stub = g_base + 0x53E3EA0;
                 for (uint32_t i = 0; i < count && e.nt < 8; ++i) {
                     void* c = arr[i]; if (!c) continue;
@@ -1002,14 +1093,89 @@ bool install_z66_hook() {
     return true;
 }
 const bool kDiagnostics = false;   // release build: diagnostic hotkeys and per-3-second stats off
+void update_gear(gear::Window& state, gear::Entity entity, const float* pos) {
+    if (!g_gearOn || !vhPad || !g_ready.load()) return;
+    if (!entity.valid()) { state={}; return; }
+    const bool enabled=g_enabled.load();
+    if (!enabled && !state.active) { state={}; return; }
+    if (!(pos[0]>=-55 && pos[0]<=60 && pos[1]>=-1015 && pos[1]<=-880)) {
+        state={}; return;
+    }
+    vhInit(0xA89B909E4BE89767ull); vhPush(entity.a); vhPush(entity.b);
+    unsigned raw=static_cast<unsigned>(vhCall()[0]);
+    unsigned id=gear::zone(raw,{pos[0],pos[1],pos[2]});
+    if (!id) { state={}; return; }
+    ControllerState pad{};
+    if (!vhPad(&pad)) pad.buttons=0;
+    vhInit(0x582C0998B0981713ull);
+    unsigned game=static_cast<unsigned>(vhCall()[0]);
+    auto action=gear::update(state,entity,id,enabled,pad.buttons,GetTickCount64(),game,
+        [](uint64_t h,auto... values){
+            vhInit(h);
+            (vhPush(static_cast<uint64_t>(values)),...);
+            vhCall();
+        });
+    if (action!=gear::None)
+        logf("gear: %s zone=%u interior=%u",action==gear::Clear?"clear":action==gear::Retry?"entry retry":"restore",id,raw);
+}
+
+// Called on the script thread with the movement overrides already disabled.
+// Compare live component identities before using snapshots. Never replay a
+// previous player's data or a previous zone's data on a new player.
+void undo_movement(const Undo& u,uintptr_t rec,uintptr_t motion,uintptr_t loco) {
+    if(!u.handle || u.handle!=g_playerHandle.load())return;
+    unsigned words=0;bool flags=false,cap=false,tuned=false,intent=false;
+    if(motion){
+        UndoGuard lock;
+        if(forced.owner==motion+0x1730)
+            intent=forced.restore(forced.owner,*(volatile uint8_t*)(forced.owner+0x441));
+    }
+    if(rec && rec==u.record){
+        for(int i=0;i<(g_streetMode?7:3);++i)
+            words+=u.rules[i].undo(*(volatile uint32_t*)(rec+ruleOffsets[i]));
+    }
+    if(motion && motion==u.motion)
+        flags=u.flags.undo(*(volatile uint32_t*)(motion+0x16c));
+    if(motion && motion==u.capOwner && u.capEnabled &&
+       !*(volatile uint8_t*)(motion+0x1628) &&
+       *(volatile uint32_t*)(motion+0x162c)==u.capValue){
+        *(volatile uint8_t*)(motion+0x1628)=u.capEnabled;
+        cap=true;
+    }
+    if(loco && loco==u.tuningOwner && g_locoTramp && is_player_comp((void*)loco) &&
+       !*(const uintptr_t*)(loco+0x128) && *(const uintptr_t*)(loco+0x138)==u.modTune &&
+       readable_mem(u.gameTune,0x44) && *(const uint32_t*)u.gameTune==u.tuneId){
+        g_locoTramp((void*)loco,(void*)u.gameTune,0,0);
+        tuned=*(const uintptr_t*)(loco+0x138)==u.gameTune;
+    }
+    logf("F6 restore: rules=%u motion=%d jump/mantle=%d cap=%d tuning=%d",words,int(flags),int(intent),int(cap),int(tuned));
+}
+void toggle_movement(bool in,uintptr_t rec){
+    const bool active=in && g_enabled.load() && g_ready.load();
+    Undo restore{};
+    {
+        UndoGuard lock;
+        const auto handle=g_playerHandle.load();
+        if(active && (!g_active.load()||pending.handle!=handle)){
+            pending={};pending.handle=handle;
+        } else if(!active && g_active.load()){
+            if(in && !g_enabled.load() && pending.handle==handle)restore=pending;
+            pending={};
+        }
+        g_active=active;
+    }
+    set_sprint_patch(active);
+    if(restore.handle)undo_movement(restore,rec,player_comp(0x2c),player_comp(0x22));
+}
 void script_main() {
+    gear::Window gearState{};
     bool lastIn = false; uintptr_t lastRec = 0;
     Settings outside{0, 0, 0}; bool haveOutside = false;
     DWORD lastSec = GetTickCount(); uint32_t writes = 0, fought = 0;
     for (;;) {
         if (InterlockedExchange(&g_togglePressed, 0)) {
             g_enabled = !g_enabled;
-            notify(g_enabled ? "Free movement: ON" : "Free movement: OFF");
+            notify(g_enabled ? "SprintJumpMantle: ON" : "SprintJumpMantle: OFF");
             logf("toggled %s", g_enabled ? "on" : "off");
         }
         if (kDiagnostics) {
@@ -1046,15 +1212,16 @@ void script_main() {
             }
             f9was = f9;
         }
-        float p[3]; uintptr_t rec = 0;
-        bool have = player(p, &rec);
+        float p[3]{}; uintptr_t rec = 0;
+        gear::Entity current{};
+        bool have = player(p, &rec, &current);
+        update_gear(gearState,current,p);
         if (rec != lastRec) { logf("movement-settings record %llx", (unsigned long long)rec); lastRec = rec; }
         if (rec) g_playerRec = rec;
         if (rec) { uintptr_t c12 = player_comp(0x0C); g_metaStore = c12 ? c12 + 0x40 : 0; }
         const Zone* z = have ? zone_at(p) : nullptr;
         bool in = have && (g_everywhere || z);
-        g_active = in && g_enabled;
-        set_sprint_patch(in && g_enabled);
+        toggle_movement(in,rec);
         apply_default_tuning();
         {   // one log line ~2 s after entering a zone, to confirm what the record looks like
             static DWORD enteredAt = 0; static bool logged = false;
@@ -1072,7 +1239,15 @@ void script_main() {
             uintptr_t c44 = player_comp(0x2C);
             if (c44 && *(volatile uint8_t*)(c44 + 0x1628)) {
                 float cap = *(volatile float*)(c44 + 0x162C);
-                if (cap == cap && cap < 3.0f) { *(volatile uint8_t*)(c44 + 0x1628) = 0; logf("cleared a scripted walk-speed cap (%.2f m/s)", cap); }
+                if (cap == cap && cap < 3.0f) {
+                    UndoGuard lock;
+                    if(tracking()){
+                        pending.capOwner=c44;
+                        pending.capEnabled=*(volatile uint8_t*)(c44+0x1628);
+                        pending.capValue=*(volatile uint32_t*)(c44+0x162c);
+                        *(volatile uint8_t*)(c44+0x1628)=0;
+                    }
+                }
             }
         }
         if (rec) {
@@ -1163,7 +1338,7 @@ DWORD WINAPI init_thread(LPVOID) {
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-    logf("ready: Pegassi Towers free movement 1.1.3, base %llx", (unsigned long long)g_base);
+    logf("ready: Pegassi Towers free movement 1.2.0, base %llx", (unsigned long long)g_base);
     return 0;
 }
 
@@ -1181,7 +1356,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         wchar_t* s = wcsrchr(g_dir, L'\\'); if (s) s[1] = 0;
         wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsSprintJumpMantle.log", g_dir);
         g_log = _wfopen(path, L"w");
-        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.1.3 loaded");
+        logf("Sprint, Jump, Mantle in Pegassi Towers Residence safehouse 1.2.0 local F6-2 loaded");
         load_config();
         HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
         if (!vh) { logf("ViceHook.dll not loaded; idle"); return TRUE; }
@@ -1193,6 +1368,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         vhNotify = (FnNotify)GetProcAddress(vh, "showNotification");
         auto kb = (void (*)(void (*)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL)))GetProcAddress(vh, "keyboardHandlerRegister");
         if (!reg || !vhWait || !vhInit || !vhPush || !vhCall) { logf("ViceHook exports missing; idle"); return TRUE; }
+        vhPad = (FnPad)GetProcAddress(vh, "getPadState");
+        logf("gear: %s",!g_gearOn?"disabled by INI":vhPad?"built in, LB enabled":"getPadState unavailable, movement only");
         if (kb) kb(on_key);
         CreateThread(nullptr, 0, init_thread, nullptr, 0, nullptr);
         reg(g_self, script_main);
