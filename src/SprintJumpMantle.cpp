@@ -1,145 +1,12 @@
-// Sprint, Jump, Mantle in Pegassi Towers Residence safehouse VISE 1.3.0  (file: SprintJumpMantle.asi)
-// Single-player GTA VI mod (Xbox Series build 1.0.2.1 under VODKA, native VISE plugin).
-// Inside the Pegassi Towers zones (home and south tower) it lifts the safehouse movement limits: sprint, jump
-// (incl. off balconies) and mantle in the lobby and the penthouse. F6 toggles it.
-// 1.1.0: clears only the movement-restriction bits of the settings record (the bits the VIper
-//   Safehouses mod documents as sprint / walk-cap bits, plus the engine's own sprint mask at
-//   title+0x99AA0D4) instead of copying street values over the whole record, so weapon and other
-//   safehouse rules stay as the game sets them ("Settings = street" in freemove.ini restores the
-//   1.0 behaviour); clears the mirrored motion flags (comp44 +0x16C, mask 0x10CE0) and a scripted
-//   walk-speed cap (comp44 +0x1628/+0x162C); remembers every byte it patches and puts them back
-//   when the plugin is unloaded; says when a patch site looks taken by another mod.
-// 1.1.1: "Weapons = 1" (default) also clears the record bits the street record does not have, which
-//   holds the home tower's no-weapons rule (the south tower has no such rule).
-// 1.1.2: the no-weapons rule (greyed weapon wheel, also ~10 m outside the doors) comes from the
-//   same placed volumes (component type 0x8C) read by a second system (caller title+0x3CB7606).
-//   With "Weapons = 1" the volume lookup title+0x4F93D60 answers "none" for type 0x8C inside the
-//   zones, so the towers behave like the south tower (no safehouse rules at all).
-// 1.2.0: built-in controller Gear wheel support for the home lobby and penthouse.
-// 1.1.3: renamed: the plugin is SprintJumpMantle.asi, settings SprintJumpMantle.ini, log SprintJumpMantle.log.
-//   An existing freemove.ini is copied to SprintJumpMantle.ini on first start. No behaviour change.
-// The notes below are the development history (versions 0.1-0.29).
-//
-// freemove.asi 0.13: free movement in Pegassi Tower (GTA VI, Xbox Series 1.0.2.1 under VODKA).
-//
-// How the game restricts you
-//   Each ped has a movement-settings record at [component(ECS slot 0x33) + 0x1080]
-//   (component lookup title+0x4DA6540). Its fields +0x18 (settings id), +0x1C (flags) and
-//   +0x20 (flags 2) feed the per-frame movement flags (title+0x9F4F90 writes them into
-//   component 44 +0x16C; e.g. byte +0x16D bit 0x04 = "no jump", read by the can-jump check
-//   title+0x40D8C00 -> 0x433DCD0 / 0x433DD50). Outside, the street record is
-//   (0x10EE4E63, 0x03800000, 0x00000009); in the Pegassi Tower lobby the game switches to
-//   (0x06EE6772, 0x4BC4C145, 0x00010C49), which blocks jumping and sprinting.
-//
-// The game rewrites the record every frame, so 0.5 also hooks title+0x9F4F90 (the function
-// that turns the record into the per-frame movement flags) and writes the remembered values
-// at its entry, on the game's own thread, right before it reads them.
-//
-// 0.6: the record is rebuilt every frame by title+0x40F2E00 from placed map VOLUMES found at
-// the player's position (spatial query title+0x5024B40, per-volume callback title+0x40F3260
-// ORs each volume's masks in). This version hooks that callback: outside the zones it learns
-// which volumes apply to the player; inside a zone it skips every volume that was not there
-// outside (the tower's "home" volumes), so the record keeps street values for every reader.
-//
-// 0.7: 0.6 showed the interior also LACKS the big street volume (mask 0x10C64E63), so
-// filtering volumes cannot give street values. 0.7 patches the rebuild itself at
-// title+0x40F2FD7: after all volumes are merged and before the game compares old and new
-// values (and fires its change events), the player's record is set to street values.
-// So every reader sees street values and no "entered home" change is ever raised.
-//
-// 0.8: sprint speed comes from the player's MOVEMENT PROFILE (controller +0xAB0 = comp44
-// +0x2A80). title+0x575910(obj, handle) picks it from the ped's metadata property 0xEACEA4DE
-// (street: default 0xE4DF46D5; the tower sets 0x216993EA, a slower indoor profile). 0.8 hooks
-// that picker: for the player inside a zone it returns the default profile (the same table
-// slot the game uses for 0xE4DF46D5), so the speed table is rebuilt with street speeds.
-//
-// 0.9: the tower also sets several keys in the player's METADATA store (ECS slot 0x0C
-// component + 0x40), queried through title+0x140130(store, key, out) -> found. metaspy showed
-// the keys whose answers differ inside. For the player's store inside a zone this hooks the
-// query and answers with the street value (or "not set" for keys only present inside).
-//
-// 0.10: tracespy found the sprint gate. The per-frame intention update (title+0xBC46E0)
-// asks title+0x40DF9E0 "may sprint?"; that refuses when the ped stands in an interior
-// (ped+0xA0 interior location, test at title+0x40DFA59 -> jne at title+0x40DFA60). Inside
-// a zone that jne is replaced with two NOPs; outside the original bytes are put back.
-// The 0.9 metadata filter is no longer installed (it changed nothing and may alter animations).
-//
-// 0.11: title+0x9F4E30 (run each frame right after 0x9F4F90) keeps two bits in the intention
-// object, obj+0x441 bit0/bit1, that let the player jump/mantle inside an interior; they are
-// set only when a ped flag or an interior rule allows it (0x9F5600). The jump and mantle
-// checks read them (can-jump 0x40D8C00, mantle 0x40DF3E0 at 0x40DF47B). Inside a zone they
-// are set before 0x9F4E30 runs; when the zone is left they are cleared once.
-//
-// 0.12: a second interior test refuses sprint: title+0xBC2050 (ped-level "may sprint",
-// called from the intention code at 0xBC16CE) returns false in an interior (jne at 0xBC2096).
-// Interior gates are now a table; each is a "test al,al; jne" turned into NOPs in a zone.
-//
-// 0.13 (test build): sprint is still refused by some other caller of the interior test
-// title+0x4D9D7A0. This hooks that test; inside a zone, calls about the player's interior
-// location from the return addresses listed in freemove-bypass.txt answer "not in an
-// interior". F7 re-reads the file, so the list can be narrowed down without restarting.
-//
-// 0.14: the bypass test found the two callers that still refuse sprint: title+0x2BFAEFF
-// (sets a game-wide "player is in an interior" byte each frame) and title+0xC97209 (ped
-// movement code). They are now built in; freemove-bypass.txt may add more (Ctrl+F7 re-reads
-// it; plain F7 is left to other mods). The player's handle is no longer assumed to be
-// 0x00460001: it is read each tick, so the mod keeps working after a level reload.
-//
-// 0.18 (0.15-0.17 were parachute test builds from another session): adds a diagnostic: Ctrl+F9 starts counting which callers ask the interior test about
-// the player's location (answer "yes"); the next Ctrl+F9 writes them to the log and restarts.
-//
-// 0.19: the penthouse is not an interior to the game (the interior test is never true there).
-// Forcing obj+0x441 there made 0x9F4E30 clear it and signal "left interior mode" every frame,
-// which blocked sprint. The bits are now set only while the interior test says "interior".
-//
-// 0.21: the record has a second flag set at +0x48..+0x57 (filled by the same volume rebuild;
-// the penthouse sets +0x4C bit 29 and +0x54 bit 7, the street leaves it empty). In a zone
-// the rebuild hook now clears it too. In the penthouse the gait table lacked sprint.
-//
-// 0.24: penthouse sprint. Map volumes of type 0x59 assign a LOCOMOTION TUNING data entry to
-// the ped (component 34 +0x128 block: override +0x128, current +0x138; applied by title+0x863EA0
-// from title+0x2968FB0, which falls back to the default entry [title+0x87BA1D0] when no volume
-// is found). The penthouse entry caps the move-blend ratio at 1.0 (comp34 +0x1D0), so there is
-// no sprint gait. In a zone the player now gets the default entry: 0x863EA0 is hooked to
-// substitute it, and on entering a zone it is applied once the way the "no volume" path does.
-//
-// 0.25: the default entry also caps sprint (+0x40 max move-blend ratio = 1.0). The street and
-// lobby use entry hash 0xC64C984F with +0x40 = 3.0. Now the player in a zone gets a "sprint"
-// tuning: the last one seen with +0x40 >= 3.0, or else that entry found by scanning memory
-// near the default entry (read-only) for hash 0xC64C984F with +0x40 = 3.0.
-//
-// 0.26: diagnostic: title+0x4F93D60(count, components, type) finds a component of a given type
-// in a map volume (used by every system that reacts to volumes, e.g. type 0x8C movement settings,
-// 0x59 locomotion tuning). Ctrl+F11 starts a window; the next Ctrl+F11 logs every volume
-// searched in it (its component types, which type was asked for, found or not, caller) and
-// restarts. Read-only.
-//
-// 0.27: the zone log showed map volumes with a component of type 0x66 only at the penthouse
-// spots without sprint. title+0xB41F40(ped) (called for the player from title+0x40C6CDD, which
-// caches it in a global) answers "in a 0x66 zone with flag bit 0" via title+0xB42020(pos).
-// Inside a zone it now answers false. Ctrl+F5 switches this fix off/on for comparison.
-//
-// 0.28 (test): Ctrl+F5 cycles a zone type to hide while the player is in a zone: the volume
-// component lookup title+0x4F93D60 then answers "none" for that type (every caller does a null
-// check). Types are those found only at the penthouse spots without sprint.
-//
-// 0.29: exclusion test found it: hiding zone component type 0xA3 (looked up by the query callback
-// title+0x2D6DF80) gives penthouse sprint. Now hidden by default while the player is in a zone;
-// Ctrl+F5 toggles it for comparison.
-//
-// What this does
-//   While the player is outside every zone, it remembers the current settings values.
-//   Inside a zone from freemove.ini, every script tick it writes those remembered
-//   "outside" values back into the record (only these three dwords), so the movement code
-//   sees street rules. Leaving the zone stops the override; the game restores its own
-//   values on its next update. F6 toggles, Ctrl+F6 logs position and the current record.
-//
-// Build with build.cmd from an x64 Visual Studio Developer Command Prompt.
+// SprintJumpMantle 2.0.0, local source reconstruction based on v1.3.0.
+// Single-player VODKA 1.0.2.1 and VISE 0.8.0. Build using build.cmd or build.sh.
+// See RECONSTRUCTION.md for provenance and in-game test requirements.
 #define NOMINMAX
 #include <windows.h>
 #include "Gear.h"
 #include "../sdk/vise.h"
-#include <xinput.h>
+#include <algorithm>
+#include <string>
 #include <cmath>
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -178,89 +45,13 @@ bool g_streetMode = false;
 // which is where the home tower keeps its no-weapons rule; 0 keeps the game's indoor weapon rules
 bool g_weaponsOn = true;
 bool g_gearOn = true;
-// XInput button bits match the original controller masks.
-static_assert(gear::lbMask == XINPUT_GAMEPAD_LEFT_SHOULDER);
-auto readPad = &XInputGetState;
-// beta.2: keyboard support. The wheel key counts as a held LB while the game window has focus.
-// "WheelKey = auto" reads VODKA's bindings.ini (the "LB = ..." line next to vodka.exe), else Tab.
-void logf(const char* fmt, ...);
-extern wchar_t g_dir[MAX_PATH];
-char g_wheelKeyCfg[64] = "auto";
-int g_wheelVk = VK_TAB;
-int key_from_name(const char* n) {
-    while (*n == ' ' || *n == '\t') ++n;
-    char k[32]; int i = 0; for (; n[i] && n[i] != ' ' && n[i] != '\t' && n[i] != ';' && n[i] != '#' && n[i] != '\r' && n[i] != '\n' && i < 31; ++i) k[i] = n[i]; k[i] = 0;
-    if (!k[0]) return 0;
-    if (!_strnicmp(k, "0x", 2)) return (int)strtol(k, nullptr, 16);
-    if (!k[1]) { char c = (char)toupper((unsigned char)k[0]); if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return c; }
-    if ((k[0] == 'F' || k[0] == 'f') && k[1] >= '1' && k[1] <= '9') { int f = atoi(k + 1); if (f >= 1 && f <= 24) return VK_F1 + f - 1; }
-    struct { const char* n; int vk; } t[] = {
-        {"Tab", VK_TAB}, {"Space", VK_SPACE}, {"Enter", VK_RETURN}, {"Return", VK_RETURN}, {"Backspace", VK_BACK},
-        {"Shift", VK_SHIFT}, {"LShift", VK_LSHIFT}, {"RShift", VK_RSHIFT}, {"Ctrl", VK_CONTROL}, {"Control", VK_CONTROL},
-        {"LCtrl", VK_LCONTROL}, {"RCtrl", VK_RCONTROL}, {"Alt", VK_MENU}, {"LAlt", VK_LMENU}, {"RAlt", VK_RMENU},
-        {"CapsLock", VK_CAPITAL}, {"Caps", VK_CAPITAL}, {"Escape", VK_ESCAPE}, {"Esc", VK_ESCAPE},
-        {"Mouse1", VK_LBUTTON}, {"Mouse2", VK_RBUTTON}, {"Mouse3", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2},
-        {"LMB", VK_LBUTTON}, {"RMB", VK_RBUTTON}, {"MMB", VK_MBUTTON},
-        {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT}, {"Right", VK_RIGHT}, {"Insert", VK_INSERT}, {"Delete", VK_DELETE},
-        {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT},
-    };
-    for (auto& e : t) if (!_stricmp(k, e.n)) return e.vk;
-    return 0;
-}
-void resolve_wheel_key() {
-    if (!_stricmp(g_wheelKeyCfg, "off") || !strcmp(g_wheelKeyCfg, "0")) { g_wheelVk = 0; logf("wheel key: off (controller only)"); return; }
-    if (_stricmp(g_wheelKeyCfg, "auto")) {
-        int vk = key_from_name(g_wheelKeyCfg);
-        g_wheelVk = vk ? vk : VK_TAB;
-        logf("wheel key: %s -> vk 0x%02x%s", g_wheelKeyCfg, g_wheelVk, vk ? "" : " (unknown name, using Tab)");
-        return;
-    }
-    g_wheelVk = VK_TAB;
-    const char* from = "default";
-    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls..\\bindings.ini", g_dir);
-    if (FILE* f = _wfopen(path, L"r")) {
-        char line[256];
-        while (fgets(line, sizeof line, f)) {
-            char* p = line; while (*p == ' ' || *p == '\t') ++p;
-            if (_strnicmp(p, "LB", 2) || (p[2] != ' ' && p[2] != '\t' && p[2] != '=')) continue;
-            char* eq = strchr(p, '='); if (!eq) continue;
-            int vk = key_from_name(eq + 1);
-            if (vk) { g_wheelVk = vk; from = "VODKA bindings.ini"; }
-            break;
-        }
-        fclose(f);
-    }
-    logf("wheel key: auto -> vk 0x%02x (%s)", g_wheelVk, from);
-}
-bool game_has_focus() {
-    DWORD pid = 0; HWND w = GetForegroundWindow();
-    if (w) GetWindowThreadProcessId(w, &pid);
-    return pid == GetCurrentProcessId();
-}
-WORD pad_buttons();
-WORD buttons(){
-    WORD b = pad_buttons();
-    if (g_wheelVk && (GetAsyncKeyState(g_wheelVk) & 0x8000) && game_has_focus()) b |= gear::lbMask;
-    return b;
-}
-WORD pad_buttons(){
-    static DWORD slot=0;
-    static ULONGLONG nextScan=0;
-    XINPUT_STATE state{};
-    if(slot<XUSER_MAX_COUNT && readPad(slot,&state)==ERROR_SUCCESS) return state.Gamepad.wButtons;
-    const auto now=GetTickCount64();
-    if(now<nextScan) return 0;
-    nextScan=now+1000;
-    for(slot=0;slot<XUSER_MAX_COUNT;++slot){
-        if(readPad(slot,&state)==ERROR_SUCCESS){
-            return state.Gamepad.wButtons;
-        }
-    }
-    return 0;
-}
+bool missions=false,weaponSelection=true,controls=true,logRules=true;
+float notificationSize=1.0f;
+gear::Filter filter;
+uintptr_t ruleBase=0;
 struct Zone { float x0, y0, z0, x1, y1, z1; char name[64]; };
 std::vector<Zone> g_zones;
-bool g_everywhere = false, g_notifyOn = true;
+bool g_everywhere = true, g_notifyOn = true;
 std::atomic<bool> g_enabled{true};
 int g_toggleKey = VK_F9;   // beta.5: F6 is VODKA's own cursor-lock hotkey
 uint64_t g_block[16]; int g_nBlock = 0;
@@ -289,12 +80,34 @@ char message[192]{};
 ULONGLONG expiry=0;
 vise_str_view_t view(const char* p){return {p,strlen(p)};}
 void VISE_CALL render(void*,const vise_draw_api_v1* draw){
-    if(!draw || !draw->draw_text) return;
+    if(!draw)return;
     char copy[sizeof message]{};
     AcquireSRWLockShared(&hudLock);
     if(GetTickCount64()<expiry) memcpy(copy,message,sizeof copy);
     ReleaseSRWLockShared(&hudLock);
-    if(*copy) draw->draw_text(draw->ctx,draw->viewport_width*0.5f,draw->viewport_height*0.82f,view(copy),1.0f,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
+    if(!*copy || draw->viewport_width<=0 || draw->viewport_height<=0)return;
+    float w=draw->viewport_width,h=draw->viewport_height;
+    const float x=w*.5f,y=h*.82f;
+    const bool px=draw->size>=offsetof(vise_draw_api_v1,measure_text_px)+sizeof(draw->measure_text_px)
+                    && draw->draw_text_px && draw->measure_text_px;
+    if(!px && !draw->draw_text)return;
+    float size=std::clamp(h/22.f*notificationSize,14.f,150.f);
+    float tw=0,th=0;
+    auto measure=[&]{
+        if(px)draw->measure_text_px(draw->ctx,view(copy),size,VISE_TEXT_WEIGHT_BOLD,&tw,&th);
+        else if(draw->measure_text)draw->measure_text(draw->ctx,view(copy),size/16.f,&tw,&th);
+        else {tw=float(strlen(copy))*size*.56f;th=size;}
+    };
+    measure();
+    if(tw+size*1.2f>w*.94f){
+        size*=w*.94f/(tw+size*1.2f);
+        measure();
+    }
+    if(draw->draw_rect)
+        draw->draw_rect(draw->ctx,x-tw/2-size*.6f,y-th/2-size*.28f,tw+size*1.2f,th+size*.56f,
+                        .035f,.045f,.06f,.88f,size*.32f);
+    if(px)draw->draw_text_px(draw->ctx,x,y-th/2,view(copy),size,VISE_TEXT_WEIGHT_BOLD,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
+    else draw->draw_text(draw->ctx,x,y-th/2,view(copy),size/16.f,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
 }
 void logf(const char* fmt, ...) {
     if (!g_log) return;
@@ -328,7 +141,7 @@ void notify(const char* s){
     if(!g_notifyOn)return;
     AcquireSRWLockExclusive(&hudLock);
     snprintf(message,sizeof message,"%s",s);
-    expiry=GetTickCount64()+2200;
+    expiry=GetTickCount64()+3500;
     ReleaseSRWLockExclusive(&hudLock);
 }
 
@@ -347,41 +160,82 @@ bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... arg
     return false;
 }
 
-void write_default_ini(const wchar_t* path) {
-    FILE* f = _wfopen(path, L"w");
-    if (!f) return;
-    fputs(
-        "; SprintJumpMantle.ini - Sprint, Jump, Mantle in Pegassi Towers Residence safehouse VISE 1.3.0\n"
-        "; Read at game start.\n"
-        "[General]\n"
-        "Enabled = 1\n"
-        "; Ctrl + this key turns the mod on/off, Ctrl + Shift + this key logs your position (0x78 = F9).\n"
-        "ToggleKey = 0x78\n"
-        "; 1 = lift the restriction everywhere, ignoring the zones.\n"
-        "Everywhere = 0\n"
-        "Notifications = 1\n"
-        "; mask = lift only the movement limits (default); street = copy the street's whole movement\n"
-        "; settings (1.0 behaviour; also lifts other safehouse rules).\n"
-        "Settings = mask\n"
-        "; 1 = also allow weapons inside the zones (the home tower forbids them); 0 = keep the game's rule.\n"
-        "Weapons = 1\n"
-        "; Enable LB Gear in the home lobby and penthouse.\n"
-        "Gear = 1\n"
-        "; Keyboard key that opens the LB wheel (counts like holding LB for Gear). auto = VODKA bindings.ini LB key, else Tab; off = controller only\n"
-        "WheelKey = auto\n"
-        "\n"
-        "[Tags]\n"
-        "; Tags on the player that the game's movement code treats as restrictions. Inside the\n"
-        "; zones the mod reports them as absent. Space-separated hex keys.\n"
-        "Block = 0x120E0DDB 0x23C6D38E0\n"
-        "\n"
-        "; Zones: Zone<N> = minX minY minZ maxX maxY maxZ ; name\n"
-        "; Pegassi Tower: doormat about (-25, -938), lobby about (-11.8, -943.0, 9.7),\n"
-        "; penthouse about (3.5, -954.2, 189.4). Ctrl + toggle key logs your position to SprintJumpMantle.log.\n"
-        "[Zones]\n"
-        "Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Tower (home)\n"
-        "Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Tower (south)\n", f);
-    fclose(f);
+void write_default_ini(const wchar_t* path){
+    if(FILE* f=_wfopen(path,L"w")){
+        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.0.0 (VISE)
+; Read at game start.
+[General]
+Enabled = 1
+; Ctrl + this key turns the mod on/off, Ctrl + Shift + this key logs your position (0x78 = F9).
+ToggleKey = 0x78
+; 1 = everywhere (default). 0 = only inside the [Zones] boxes below.
+Everywhere = 1
+; 0 = hand control back to the game while a story mission runs (default); 1 = stay active in missions too.
+Missions = 0
+; On-screen messages (1 = on) and their size (1.0 = default, 1.5 = half again as big).
+Notifications = 1
+NotificationSize = 1.00
+; mask = lift only the movement limits (default); street = also copy the street's whole movement settings.
+Settings = mask
+; 1 = allow weapons where the game forbids them (safehouse rule areas, weapon-selection lock).
+Weapons = 1
+; 1 = keep the game's 'weapon selection disabled' flag off for the player.
+WeaponSelection = 1
+; 1 = lift gear restrictions (Show/Hide parachute and armor, wearables) wherever the game sets them.
+Gear = 1
+; Restriction keys to hold back (hex). DE5B19A5 = gear (mask 0x2000), FF04A867 = wearables.
+BlockKeys = DE5B19A5 FF04A867
+; 1 = switch the sprint and jump controls back on when a script turns them off.
+Controls = 1
+; 1 = write every distinct restriction the game sets to SprintJumpMantle-rules.log.
+LogRules = 1
+
+[Tags]
+; Tags on the player that the game's movement code treats as restrictions. Space-separated hex keys.
+Block = 0x120E0DDB 0x23C6D38E0
+
+; Zones (used only with Everywhere = 0): Zone<N> = minX minY minZ maxX maxY maxZ ; name
+[Zones]
+Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Tower (home)
+Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Tower (south)
+)INI",f);
+        fclose(f);
+    }
+}
+
+// Migrate a copy, then replace the old INI only after all writes succeed.
+// Custom zone boxes and unrelated keys are retained. Never overwrite a prior backup.
+void migrate(const wchar_t* path){
+    if(GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES)return;
+    wchar_t val[128]{};
+    auto has=[&](const wchar_t* key){
+        return GetPrivateProfileStringW(L"General",key,L"",val,128,path)>0;
+    };
+    if(has(L"Missions") || has(L"BlockKeys") || has(L"NotificationSize"))return;
+    if(!has(L"Everywhere")&&!has(L"WheelKey"))return;
+    auto root=std::wstring(g_dir);
+    if(!root.empty()&&root.back()==L'\\')root.pop_back();
+    if(!_wcsicmp(root.substr(root.find_last_of(L'\\')+1).c_str(),L"plugins"))
+        root=root.substr(0,root.find_last_of(L'\\'));
+    auto backup=root+L"\\SprintJumpMantle.ini.v130-before-200";
+    if(!CopyFileW(path,backup.c_str(),TRUE)){
+        if(GetLastError()!=ERROR_FILE_EXISTS || !CopyFileW(path,(std::wstring(path)+L".before-200").c_str(),TRUE)){
+            logf("INI migration skipped: backup unavailable");return;
+        }
+    }
+    auto tmp=std::wstring(path)+L".migrating";
+    if(!CopyFileW(path,tmp.c_str(),TRUE)){logf("INI migration skipped: staging file unavailable");return;}
+    const wchar_t* settings[][2]={{L"Everywhere",L"1"},{L"Missions",L"0"},{L"NotificationSize",L"1.00"},
+        {L"WeaponSelection",L"1"},{L"Controls",L"1"},{L"BlockKeys",L"DE5B19A5 FF04A867"},{L"LogRules",L"1"}};
+    for(auto& item:settings){
+        if(wcscmp(item[0],L"Everywhere")&&has(item[0]))continue;
+        if(!WritePrivateProfileStringW(L"General",item[0],item[1],tmp.c_str())){
+            logf("INI migration failed: original retained");return;
+        }
+    }
+    if(!MoveFileExW(tmp.c_str(),path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        logf("INI migration failed: original retained");
+    else logf("settings upgraded to 2.0, original INI backed up");
 }
 
 void load_config() {
@@ -392,6 +246,7 @@ void load_config() {
         if (GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES && CopyFileW(old, path, TRUE)) logf("copied freemove.ini to SprintJumpMantle.ini");
     }
     // FreeMove 0.1/0.2 INIs have no [Tags] section: keep their zones, add the tags.
+    migrate(path);
     bool hasTags = false;
     if (FILE* f0 = _wfopen(path, L"r")) {
         char l[512]; while (fgets(l, sizeof l, f0)) if (strstr(l, "[Tags]")) hasTags = true;
@@ -413,7 +268,25 @@ void load_config() {
             else if (!_stricmp(key, "Notifications")) g_notifyOn = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key, "Settings")) g_streetMode = (_strnicmp(val, "street", 6) == 0);
             else if (!_stricmp(key, "Gear")) g_gearOn = strtol(val, nullptr, 0) != 0;
-            else if (!_stricmp(key, "WheelKey")) { strncpy(g_wheelKeyCfg, val, sizeof g_wheelKeyCfg - 1); g_wheelKeyCfg[sizeof g_wheelKeyCfg - 1] = 0; char* c = strpbrk(g_wheelKeyCfg, ";#"); if (c) *c = 0; for (int i = (int)strlen(g_wheelKeyCfg) - 1; i >= 0 && (g_wheelKeyCfg[i] == ' ' || g_wheelKeyCfg[i] == '\t'); --i) g_wheelKeyCfg[i] = 0; }
+            else if (!_stricmp(key,"Controls")) controls=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key,"Missions")) missions=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key,"WeaponSelection")) weaponSelection=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key,"LogRules")) logRules=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key,"NotificationSize")){
+                float v=strtof(val,nullptr);
+                if(std::isfinite(v)&&v>0)notificationSize=std::clamp(v,0.25f,4.f);
+            }else if(!_stricmp(key,"BlockKeys")){
+                filter.nkeys=0;
+                char* token=val;
+                while(filter.nkeys<32){
+                    token+=strspn(token," ,\t");
+                    char* end=nullptr;
+                    auto v=strtoull(token,&end,16);
+                    if(end==token||!v||v>UINT32_MAX)break;
+                    filter.keys[filter.nkeys++]=uint32_t(v);
+                    token=end;
+                }
+            }
             else if (!_stricmp(key, "Weapons")) g_weaponsOn = strtol(val, nullptr, 0) != 0;
         } else if (!_stricmp(sect, "Tags") && !_stricmp(key, "Block")) {
             char* s = val; g_nBlock = 0;
@@ -513,7 +386,8 @@ bool player(float pos[3], uintptr_t* set, gear::Entity* current=nullptr) {
         using E2P = uintptr_t (*)(const uint64_t*);
         using TC = uintptr_t (*)(uint32_t);
         uintptr_t ped = ((E2P)(g_base + RVA_ENTITY_TO_PTR))(ent);
-        if (ped) {
+        if(!ped)return false;
+        {
             uint32_t h = *(const uint32_t*)(ped + 0x9C);
             if (h != g_playerHandle.load()) logf("player handle %08x ped %llx", h, (unsigned long long)ped);
             g_playerHandle = h; g_playerPed = ped;
@@ -546,7 +420,7 @@ void log_tags(const char* why) {
 volatile LONG g_togglePressed = 0, g_logPressed = 0;
 void VISE_CALL on_key(void*,uint32_t key,int32_t down,uint32_t mods){
     if(!down || (mods&VISE_KEY_MOD_REPEAT) || key!=unsigned(g_toggleKey)) return;
-    // beta.5: Ctrl + key toggles the mod, Ctrl + Shift + key logs the position. The key on its
+    // Ctrl + key toggles the mod, Ctrl + Shift + key logs the position. The key on its
     // own does nothing, so it cannot clash with VODKA hotkeys (F6 = cursor lock there).
     if(!(mods&VISE_KEY_MOD_CTRL) || (mods&VISE_KEY_MOD_ALT))return;
     if(mods&VISE_KEY_MOD_SHIFT)InterlockedExchange(&g_logPressed,1);
@@ -610,7 +484,7 @@ void move_mask(uint32_t m[3]) {
     const uint32_t* e = (const uint32_t*)(g_base + RVA_ENGINE_SPRINT_MASK);
     for (int i = 0; i < 3; ++i) m[i] = kMoveMaskBase[i] | (e[i] == 0xFFFFFFFFu ? 0 : e[i]);
 }
-// F6 restoration. Keep the game's current values before overriding them.
+// Ctrl+F9 restoration. Keep the game's current values before overriding them.
 // A fresh volume rebuild supersedes the previous snapshot. Repeated apply
 // calls must not replace a snapshot with the mod's own values.
 extern std::atomic<bool> g_active;
@@ -984,7 +858,7 @@ bool install_it_hook() {
     return true;
 }
 void dump_player(int n) {
-    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsfreemove-dump-%d.bin", g_dir, n);
+    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%lsSprintJumpMantle-dump-%d.bin", g_dir, n);
     FILE* f = _wfopen(path, L"wb"); if (!f) return;
     auto put = [&](uint32_t tag, uintptr_t a, uint32_t sz) {
         if (!a) return;
@@ -1006,7 +880,7 @@ void dump_player(int n) {
     uintptr_t c51 = player_comp(0x33);
     if (c51) { put(0x101, *(const uintptr_t*)(c51 + 0x1078), 0x400); put(0x102, *(const uintptr_t*)(c51 + 0x1080), 0x80); }
     fclose(f);
-    logf("dumped player components to freemove-dump-%d.bin", n);
+    logf("dumped player components to SprintJumpMantle-dump-%d.bin", n);
 }
 // ---- locomotion tuning ------------------------------------------------------------------------
 using LocoFn = uint64_t (*)(void*, void*, uint64_t, uint64_t);
@@ -1201,50 +1075,28 @@ bool install_z66_hook() {
     return true;
 }
 const bool kDiagnostics = false;   // release build: diagnostic hotkeys and per-3-second stats off
-void update_gear(gear::Window& state, gear::Entity entity, const float* pos) {
-    if (!g_gearOn || !g_ready.load()) return;
-    if (!entity.valid()) { state={}; return; }
-    const bool enabled=g_enabled.load();
-    if (!enabled && !state.active) { state={}; return; }
-    if (!(pos[0]>=-55 && pos[0]<=60 && pos[1]>=-1015 && pos[1]<=-880)) {
-        state={}; return;
-    }
+#include "Restrictions.inl"
+
+enum class Story { Unknown, Free, Mission };
+Story readStory(){
     vise_native_ctx_v1 call{};
-    if(!invoke(call,0xA89B909E4BE89767ull,1,entity.a,entity.b))return;
-    unsigned raw=unsigned(call.returns[0]);
-    unsigned id=gear::zone(raw,{pos[0],pos[1],pos[2]});
-    static unsigned lastId=~0u;
-    if(id!=lastId){
-        logf("gear zone %u (raw interior %u) at %.2f %.2f %.2f",id,raw,pos[0],pos[1],pos[2]);
-        lastId=id;
+    // VISE's story.mission_active builtin.
+    if(!invoke(call,0x5649534553544f02ull,1))return Story::Unknown;
+    return (call.returns[0]&0xff)?Story::Mission:Story::Free;
+}
+bool permitted(Story state){
+    return missions || state==Story::Free;
+}
+void applyControls(gear::Entity e){
+    if(!g_active.load()||!e.valid())return;
+    vise_native_ctx_v1 call{};
+    if(g_weaponsOn&&weaponSelection&&invoke(call,0x1dcc2c16feaff6bfull,1,e.a,e.b)&&(call.returns[0]&0xff))
+        invoke(call,0xf3ec1be581569450ull,0,e.a,e.b);
+    if(controls){
+        // ENABLE_CONTROL_ACTION, player input group 0, sprint and jump.
+        for(auto control:{0x8ffc75d6u,0xd9d0e1c0u})
+            invoke(call,0xa29b3eaacaeddfdaull,0,0u,control,1u);
     }
-    if(!id){state={};return;}
-    if(!invoke(call,0x582C0998B0981713ull,1))return;
-    unsigned game=unsigned(call.returns[0]);
-    auto before=state;
-    bool ok=true;
-    const auto keys=buttons();
-    static bool wasHeld=false;
-    bool held=(keys&gear::lbMask)!=0;
-    if(held!=wasHeld){
-        logf("wheel (LB or key) %s in zone %u",held?"down":"up",id);
-        wasHeld=held;
-    }
-    auto action=gear::update(state,entity,id,enabled,keys,GetTickCount64(),game,
-        [&](uint64_t h,auto... values){
-            if(!invoke(call,h,0,values...))ok=false;
-        });
-    if(!ok){
-        // Retry failed restores. Keep a partial clear eligible for restoration
-        // if LB is released before the next poll.
-        if(action==gear::Restore)state=before;
-        else if(action==gear::Clear || action==gear::Retry){
-            state.active=false;   // try the full clear again next poll
-        }
-        return;
-    }
-    if (action==gear::Clear || action==gear::Restore || (action==gear::Retry && held && before.wasHeld==false))
-        logf("gear: %s zone=%u interior=%u",action==gear::Clear?"clear (kept while in the home tower)":action==gear::Retry?"clear again (wheel opened)":"restore",id,raw);
 }
 
 // Called on the script thread with the movement overrides already disabled.
@@ -1278,8 +1130,8 @@ void undo_movement(const Undo& u,uintptr_t rec,uintptr_t motion,uintptr_t loco) 
     }
     logf("toggle-off restore: rules=%u motion=%d jump/mantle=%d cap=%d tuning=%d",words,int(flags),int(intent),int(cap),int(tuned));
 }
-void toggle_movement(bool in,uintptr_t rec){
-    const bool active=in && g_enabled.load() && g_ready.load();
+void toggle_movement(bool in,uintptr_t rec,bool allowed=true){
+    const bool active=in && allowed && g_enabled.load() && g_ready.load();
     Undo restore{};
     {
         UndoGuard lock;
@@ -1287,7 +1139,7 @@ void toggle_movement(bool in,uintptr_t rec){
         if(active && (!g_active.load()||pending.handle!=handle)){
             pending={};pending.handle=handle;
         } else if(!active && g_active.load()){
-            if(in && !g_enabled.load() && pending.handle==handle)restore=pending;
+            if(in && (!allowed || !g_enabled.load()) && pending.handle==handle)restore=pending;
             pending={};
         }
         g_active=active;
@@ -1295,7 +1147,7 @@ void toggle_movement(bool in,uintptr_t rec){
     set_sprint_patch(active);
     if(restore.handle)undo_movement(restore,rec,player_comp(0x2c),player_comp(0x22));
 }
-gear::Window gearState{};
+Story lastStory=Story::Unknown;
 void script_frame() {
     static bool lastIn=false;
     static uintptr_t lastRec=0;
@@ -1305,54 +1157,32 @@ void script_frame() {
     {
         if (InterlockedExchange(&g_togglePressed, 0)) {
             g_enabled = !g_enabled;
-            notify(g_enabled ? "SprintJumpMantle: ON" : "SprintJumpMantle: OFF");
+            notify(!g_enabled ? "SprintJumpMantle: OFF" : (!missions && lastStory==Story::Mission) ? "SprintJumpMantle paused for the mission" : "SprintJumpMantle: ON");
             logf("toggled %s", g_enabled ? "on" : "off");
         }
-        if (kDiagnostics) {
-            static bool f7was = false;
-            bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (f7 && !f7was) { load_bypass(); char m[80]; snprintf(m, sizeof m, "freemove: bypass list %d", g_byN.load()); notify(m); }
-            f7was = f7;
-            static bool f5was = false;
-            bool f5 = (GetAsyncKeyState(VK_F5) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (f5 && !f5was) {
-                int w = (g_hideW.load() + 1) % kWeapN; g_hideW = w;
-                char m[96];
-                if (!w) snprintf(m, sizeof m, "freemove: weapons test %d: nothing extra hidden", w);
-                else if (kWeapTypes[w] == 0xFFFFFFFF) snprintf(m, sizeof m, "freemove: weapons test %d: ALL listed hidden", w);
-                else snprintf(m, sizeof m, "freemove: weapons test %d: zone type 0x%X hidden", w, kWeapTypes[w]);
-                notify(m); logf("%s", m);
-            }
-            f5was = f5;
-            static bool f11was = false;
-            bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (f11 && !f11was) {
-                float zp[3]; uintptr_t zr = 0;
-                if (player(zp, &zr)) logf("zone log key at %.2f %.2f %.2f", zp[0], zp[1], zp[2]);
-                if (g_zWin) { g_zWin = false; Sleep(0); dump_zones(); }
-                else logf("zone log started");
-                g_zWin = true; notify("freemove: zone log written/restarted");
-            }
-            f11was = f11;
-            static bool f9was = false;
-            bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0 && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (f9 && !f9was) {
-                if (g_counting) dump_counts(); else logf("caller count started");
-                g_counting = true; notify("freemove: caller count logged/restarted");
-            }
-            f9was = f9;
-        }
+
         float p[3]{}; uintptr_t rec = 0;
         gear::Entity current{};
         bool have = player(p, &rec, &current);
-        update_gear(gearState,current,p);
+
         if (rec != lastRec) { logf("movement-settings record %llx", (unsigned long long)rec); lastRec = rec; }
         if (rec) g_playerRec = rec;
         if (rec) { uintptr_t c12 = player_comp(0x0C); g_metaStore = c12 ? c12 + 0x40 : 0; }
         const Zone* z = have ? zone_at(p) : nullptr;
         bool in = have && (g_everywhere || z);
-        toggle_movement(in,rec);
-        apply_default_tuning();
+        const auto story=readStory();
+        if(story!=lastStory){
+            logf("story mission %s",story==Story::Free?"not active":story==Story::Mission?"active":"unknown");
+            if(g_enabled&&!missions && (lastStory!=Story::Unknown || story==Story::Mission))
+                notify(story==Story::Free?"SprintJumpMantle active again":
+                       story==Story::Mission?"SprintJumpMantle paused for the mission":"Waiting for mission status");
+            lastStory=story;
+        }
+        toggle_movement(in,rec,permitted(story));
+        filterMode(g_active.load());
+        applyControls(current);
+        mapSample(have?p:nullptr);
+        if(have)apply_default_tuning();
         {   // one log line ~2 s after entering a zone, to confirm what the record looks like
             static DWORD enteredAt = 0; static bool logged = false;
             if (!g_active.load()) { enteredAt = 0; logged = false; }
@@ -1387,21 +1217,11 @@ void script_frame() {
                     logf("outside settings: id %08x flags %08x flags2 %08x", cur.id, cur.flags, cur.flags2);
                 outside = cur; haveOutside = true;
                 if (cur.id) { g_outId = cur.id; g_outFlags = cur.flags; g_outFlags2 = cur.flags2; g_haveOut = true; }
-            } else if (false) {
-                if (cur.id != outside.id || cur.flags != outside.flags || cur.flags2 != outside.flags2) {
-                    if (cur.id != outside.id && writes == 0)
-                        logf("zone settings: id %08x flags %08x flags2 %08x -> overriding with outside values", cur.id, cur.flags, cur.flags2);
-                    if (writes) fought++;
-                    *(volatile uint32_t*)(rec + 0x18) = outside.id;
-                    *(volatile uint32_t*)(rec + 0x1C) = outside.flags;
-                    *(volatile uint32_t*)(rec + 0x20) = outside.flags2;
-                    writes++;
-                }
             }
         }
         if (in != lastIn) {
             logf("%s %s at %.2f %.2f %.2f", in ? "entered" : "left", in ? (g_everywhere ? "(everywhere)" : z->name) : "zone", p[0], p[1], p[2]);
-            if (in && g_enabled) notify("Free movement active");
+            if (in && g_active) notify("SprintJumpMantle active");
             lastIn = in;
         }
         if (InterlockedExchange(&g_logPressed, 0) && have) {
@@ -1476,6 +1296,8 @@ bool start_game(){
         notify("SprintJumpMantle duplicate - remove the older ASI and restart");
         return false;
     }
+    registerRules();
+    if(g_gearOn && !removeId.id)logf("Gear filter unavailable, movement only");
     install_rebuild_hook();
     install_apply_hook();
     install_profile_hook();
@@ -1486,7 +1308,7 @@ bool start_game(){
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-    logf("ready: Pegassi Towers free movement VISE 1.3.0, base %llx", (unsigned long long)g_base);
+    logf("ready: Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.0.0 (VISE reconstruction), base %llx", (unsigned long long)g_base);
     return true;
 }
 
@@ -1534,8 +1356,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
     if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
     if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
-    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("1.3.0"),view("timmyty")};
-    // Only acquire the gameplay guard once VISE has matched the title.
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.0.0"),view("timmyty")};
+    // Acquire the gameplay guard only after matching the title.
     hostApi=host;
     auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
     if(status!=VISE_OK){
@@ -1543,20 +1365,28 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
         return status;
     }
     InitializeCriticalSection(&g_cs);
+    InitializeCriticalSection(&rulesLock);
     GetModuleFileNameW(g_self,g_dir,MAX_PATH);
     wchar_t* slash=wcsrchr(g_dir,L'\\');if(slash)slash[1]=0;
     wchar_t path[MAX_PATH]{};
     swprintf(path,MAX_PATH,L"%lsSprintJumpMantle.log",g_dir);
     g_log=_wfopen(path,L"w");
     load_config();
-    resolve_wheel_key();
+    if(logRules){
+        swprintf(path,MAX_PATH,L"%lsSprintJumpMantle-rules.log",g_dir);
+        rulesLog=_wfopen(path,L"a");
+    }
+    swprintf(path,MAX_PATH,L"%lsSprintJumpMantle-map.log",g_dir);
+    mapLog=_wfopen(path,L"a");
+    // Capture restrictions applied during loading, before the first playable frame.
+    registerRules();
     if(host->register_key && host->unregister_key &&
        host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
     if(g_notifyOn && host->register_hud && host->unregister_hud &&
        host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
-    logf("SprintJumpMantle 1.3.0 VISE %u.%u, keyboard=%s HUD=%s gear=%d weapons=%d, waiting for natives",
-        host->abi_major,host->abi_minor,keyId.id?"VISE":"poll",hudId.id?"on":"off",int(g_gearOn),int(g_weaponsOn));
-    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 1.3.0 initialized for VISE"));
+    logf("SprintJumpMantle 2.0.0 reconstruction VISE %u.%u, keyboard=%s HUD=%s gear=%d weapons=%d missions=%d controls=%d weapon-selection=%d blocked keys=%zu, waiting for natives",
+        host->abi_major,host->abi_minor,keyId.id?"VISE":"poll",hudId.id?"on":"off",int(g_gearOn),int(g_weaponsOn),int(missions),int(controls),int(weaponSelection),filter.nkeys);
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.0.0 initialized for VISE"));
     return VISE_OK;
 }
 
@@ -1566,6 +1396,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host){
     if(keyId.id)host->unregister_key(host->ctx,keyId);
     if(hudId.id)host->unregister_hud(host->ctx,hudId);
     g_enabled=false;
+    stopRules();
     g_active=false;
     if(g_ready.exchange(false)){
         set_sprint_patch(false);
@@ -1573,8 +1404,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host){
     }
     logf("VISE shutdown");
     if(g_log){fclose(g_log);g_log=nullptr;}
+    DeleteCriticalSection(&rulesLock);
     DeleteCriticalSection(&g_cs);
     if(instanceGuard){CloseHandle(instanceGuard);instanceGuard=nullptr;}
     hostApi=nullptr;live=initialized=false;g_base=0;
-    tickId={};hudId={};keyId={};gearState={};g_zones.clear();
+    tickId={};hudId={};keyId={};lastStory=Story::Unknown;g_zones.clear();
 }

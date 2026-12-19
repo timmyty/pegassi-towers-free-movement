@@ -1,63 +1,108 @@
-// Offline simulation of the VISE calls used by the merged script.
 #include "../src/SprintJumpMantle.cpp"
 #include <cassert>
 namespace {
-unsigned raw,testButtons,writes;
-bool restoring,badResult=false,failRestore=false;
-vise_status_t VISE_CALL mock(void*,uint64_t op,vise_native_ctx_v1* c){
-    assert(c->size==sizeof *c);
-    auto args=c->args;auto ret=c->returns;auto n=c->arg_count;
+int mission=0,weapon=1,enables=0,actions=0;
+vise_status_t VISE_CALL mock(void*,uint64_t hash,vise_native_ctx_v1* c){
+    const auto* a=c->args;
     c->return_count=1;
-    if(op==N_PLAYER_PED_ID){
-        assert(!n);ret[0]=11;ret[1]=22;c->return_count=badResult?1:2;return VISE_OK;
-    }
-    if(op==N_GET_ENTITY_COORDS){
-        assert(n==3&&args[0]==11&&args[1]==22&&args[2]==0);
-        float xyz[]={3,-945,185};memcpy(ret,xyz,sizeof xyz);c->return_count=2;return VISE_OK;
-    }
-    if(op==0xA89B909E4BE89767ull){
-        assert(n==2&&args[0]==11&&args[1]==22);ret[0]=raw;
-    }else if(op==0x582C0998B0981713ull){assert(n==0);ret[0]=3000;}
-    else{
-        assert(op==(restoring?0xb08642659114809dull:0x98681d8aad9781c2ull));
-        assert(args[0]==0x4017164c&&args[1]==(writes%2?0xff04a867u:0xde5b19a5u));
-        assert(n==(restoring?3u:2u));
-        if(restoring)assert(args[2]==1);
-        ++writes;
-        if(failRestore)return VISE_ERR_UNAVAILABLE;
+    switch(hash){
+        case 0x5649534553544f02ull:
+            assert(!c->arg_count);
+            if(mission<0)return VISE_ERR_UNAVAILABLE;
+            c->returns[0]=mission;break;
+        case 0x1dcc2c16feaff6bfull:
+        case 0xf3ec1be581569450ull:
+            assert(c->arg_count==2&&a[0]==11&&a[1]==22);
+            if(hash==0x1dcc2c16feaff6bfull)c->returns[0]=weapon;
+            else ++enables;
+            break;
+        case 0xa29b3eaacaeddfdaull:
+            assert(c->arg_count==3&&a[0]==0&&a[2]==1);
+            assert(a[1]==(actions%2?0xd9d0e1c0u:0x8ffc75d6u));++actions;break;
+        default:assert(false);
     }
     return VISE_OK;
 }
-DWORD WINAPI pad_mock(DWORD slot,XINPUT_STATE* p) noexcept{
-    if(slot!=1)return ERROR_DEVICE_NOT_CONNECTED;
-    p->Gamepad.wButtons=WORD(testButtons);return ERROR_SUCCESS;
+int hooks=0,unhooks=0,adds=0,drops=0;
+uint64_t put(uint32_t,uint32_t,uint32_t){return ++adds;}
+uint64_t drop(uint32_t,uint32_t){return ++drops;}
+vise_status_t VISE_CALL target(void*,vise_target_image_info_v1* i){
+    i->base_address=0x10000;i->image_size=0x10000000;return VISE_OK;
+}
+vise_status_t VISE_CALL reg(void*,const vise_hook_desc_v1* d,vise_handle_t* id){
+    const bool first=d->target_rva==0x2a1dfc0;
+    assert(first||d->target_rva==0x2a1f2f0);
+    assert(d->expected_len==(first?19:16));
+    *d->original=first?(void*)&put:(void*)&drop;
+    id->id=++hooks;return VISE_OK;
+}
+vise_status_t VISE_CALL unreg(void*,vise_handle_t){++unhooks;return VISE_OK;}
+float pixels=0;int boxes=0;
+void VISE_CALL measure(void*,vise_str_view_t t,float px,int32_t weight,float* w,float* h){
+    assert(weight==VISE_TEXT_WEIGHT_BOLD);*w=px*float(t.len)*.5f;*h=px;
+}
+void VISE_CALL draw(void*,float,float,vise_str_view_t,float px,int32_t weight,float,float,float,float,int32_t){
+    assert(weight==VISE_TEXT_WEIGHT_BOLD);pixels=px;
+}
+void VISE_CALL box(void*,float x,float y,float w,float h,float,float,float,float,float rounding){
+    assert(x>=0&&y>=0&&w>0&&h>0&&rounding>0);++boxes;
 }
 }
 int main(){
-    vise_host_api_v1 h{};vise_plugin_info_v1 info{};
-    assert(vise_plugin_init(&h,&info)==VISE_ERR_ABI_MISMATCH);
-    h.invoke_native=mock;hostApi=&h;readPad=pad_mock;
-    float xyz[3]{};uintptr_t rec=0;gear::Entity e{};
-    badResult=true;assert(!player(xyz,&rec,&e)&&!e.valid());
-    badResult=false;assert(player(xyz,&rec,&e)&&e.a==11&&e.b==22&&xyz[2]==185&&xyz[1]==-945);
-    on_key(nullptr,VK_F9,1,VISE_KEY_MOD_REPEAT|VISE_KEY_MOD_CTRL);assert(!g_togglePressed);
-    on_key(nullptr,VK_F9,1,0);assert(!g_togglePressed&&!g_logPressed);              // plain F9: nothing
+    SetErrorMode(SEM_NOGPFAULTERRORBOX);
+    vise_host_api_v1 api{};
+    api.target_image=target;api.register_hook=reg;api.unregister_hook=unreg;
+    hostApi=&api;api.invoke_native=mock;
+    InitializeCriticalSection(&rulesLock);
+    registerRules();registerRules();assert(hooks==2);
+    constexpr unsigned key=0xde5b19a5;
+    ruleAdd(1,key,1);assert(adds==1);
+    filterMode(true);assert(drops==1);
+    ruleAdd(2,key,1);ruleRemove(1,key);
+    filterMode(false);assert(adds==2&&drops==2);
+    filterMode(true);assert(drops==3);
+    stopRules();assert(unhooks==2&&adds==3);
+    DeleteCriticalSection(&rulesLock);
+    assert(permitted(readStory()));
+    mission=1;assert(!permitted(readStory()));
+    missions=true;assert(permitted(readStory()));
+    missions=false;mission=-1;assert(!permitted(readStory()));
+    mission=0;assert(permitted(readStory()));
+    // A synthetic empty component table lets the real pause path run
+    // without reading or patching a game process.
+    std::vector<uint32_t> fake((0xABBEEF0-RVA_ENGINE_SPRINT_MASK)/4+8);
+    g_base=reinterpret_cast<uintptr_t>(fake.data())-RVA_ENGINE_SPRINT_MASK;
+    g_ready=true;
+    alignas(16) uint32_t words[24]{};
+    auto record=reinterpret_cast<uintptr_t>(words);
+    words[7]=0x21186e;
+    toggle_movement(true,record,permitted(readStory()));
+    fix_record(record,true);
+    assert(g_active&&words[7]!=0x21186e);
+    mission=1;
+    toggle_movement(true,record,permitted(readStory()));
+    assert(!g_active&&words[7]==0x21186e);
+    mission=0;
+    toggle_movement(true,record,permitted(readStory()));
+    assert(g_active);
+    toggle_movement(false,record,true);
+    assert(!g_active);
+    applyControls({11,22});assert(!enables&&!actions);
+    g_active=true;applyControls({11,22});assert(enables==1&&actions==2);
+    weapon=0;applyControls({11,22});assert(enables==1&&actions==4);
+    weapon=1;controls=false;weaponSelection=false;applyControls({11,22});
+    assert(enables==1&&actions==4);
+    on_key(nullptr,VK_F9,1,0);assert(!g_togglePressed);
     on_key(nullptr,VK_F9,1,VISE_KEY_MOD_CTRL|VISE_KEY_MOD_SHIFT);assert(g_logPressed&&!g_togglePressed);
     on_key(nullptr,VK_F9,1,VISE_KEY_MOD_CTRL);assert(g_togglePressed);
-
-    g_ready=true;
-    for(unsigned id:{432385u,395777u,0u}){
-        gear::Window w{};
-        float pos[]={-21.76f,-925.53f,id==432385?9.67f:184.36f};
-        raw=id;testButtons=256;writes=0;restoring=false;g_enabled=true;
-        auto step=[&](){update_gear(w,{11,22},pos);};
-        g_gearOn=false;step();assert(!w.active&&writes==0);
-        g_gearOn=true;step();assert(w.active&&writes==2);   // beta.3: cleared on entry, no LB wait
-        step();assert(writes==2);                            // LB still held, no new press
-        Sleep(510);step();assert(writes==4);                 // 500 ms refresh
-        restoring=true;g_enabled=false;failRestore=true;step();assert(w.active);
-        failRestore=false;step();step();assert(!w.active&&writes==8);
-        g_enabled=true;raw=0;pos[2]=9.67f;step();assert(!w.active&&writes==8);
-    }
-    puts("Merged VISE bridge: disabled Gear, clear on entry, 500 ms refresh, native arguments, F6 restore and street exclusions passed");
+    vise_draw_api_v1 ui{};ui.size=sizeof ui;
+    ui.viewport_width=1920;ui.viewport_height=1080;
+    ui.draw_text_px=draw;ui.measure_text_px=measure;ui.draw_rect=box;
+    ui.draw_text=[](void*,float,float,vise_str_view_t,float,float,float,float,float,int32_t){assert(false);};
+    notify("Test");render(nullptr,&ui);
+    assert(boxes==1&&pixels>45&&expiry>=GetTickCount64()+3300);
+    notificationSize=1.5f;render(nullptr,&ui);assert(pixels>70);
+    ui.viewport_width=360;notify("SprintJumpMantle paused for the mission");render(nullptr,&ui);assert(pixels<20);
+    expiry=0;render(nullptr,&ui);assert(boxes==3);
+    puts("VISE bridge passed: rule hooks, missions, weapons, controls, shortcuts and HUD.");
 }

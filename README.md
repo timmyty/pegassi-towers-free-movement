@@ -1,108 +1,52 @@
-# SprintJumpMantle 1.3.0 for VISE: Sprint, Jump, Mantle, Weapons and Gear in the Pegassi Towers safehouse
+# SprintJumpMantle 2.0.0 â€” Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
-Your Pegassi Towers Residence safehouse normally slows you to a walk, blocks jumping and climbing,
-greys out the weapon wheel and greys out your gear. SprintJumpMantle lifts those limits so you
-move and gear up the same way you do on the street:
+Sprint, jump and mantle beyond Pegassi Towers. Unlock the weapon and gear wheels in restricted areas, including the safehouse lobby and penthouse. Use the original Gear page to show or hide your parachute and body armor, or put on and take off your bandana. You still need to own the items.
 
-- **Sprint** in the lobby and the penthouse (stamina drains as normal)
-- **Jump**, including off the balconies
-- **Mantle** over countertops and the shorter balcony railings
-- **Weapons**: the weapon wheel works in your home tower too
-- **Gear**: in your home lobby and penthouse (balconies included) the LB → Gear page is lit:
-  **Show / Hide** your Parachute and Body Armor, **Put on / Take off** your Bandana. You still
-  need to own the items; the game's own wheel and actions do the rest.
+Version 2.0.0 includes FreeAlways in one VISE plugin. The mod pauses during story missions by default. Larger, bold notifications stay on screen for 3.5 seconds. Press Ctrl+F9 to toggle the mod or Ctrl+Shift+F9 to log your position.
 
-It covers both Pegassi Towers: your home tower (lobby and penthouse) and the south tower
-(movement and weapons). Everywhere else the game is unchanged. Single player only.
+Requires VISE 0.8.0 for Windows x64 and single-player GTA VI Xbox Series build 1.0.2.1 under VODKA. No ViceHook dependency.
 
-**1.3.0 is a native [VISE](https://github.com/letilav0/VISE) plugin.** It no longer needs ViceHook.
+Close the game and back up your INI. Remove standalone FreeAlways.asi and any older SprintJumpMantle or GearLight ASIs. Install SprintJumpMantle.asi in the runner's plugins folder. Keep your existing 1.3.0 INI for automatic migration or use the included defaults for a fresh install. Restart normally.
 
-## Requirements
+## Download and source
 
-- GTA VI, Xbox Series build **1.0.2.1**, running under VODKA
-- **[VISE 0.8.0](https://github.com/letilav0/VISE/releases/tag/v0.8.0)** (Windows x64 runner bundle)
-- Controller (LB) or keyboard (the key VODKA binds to LB, Tab by default)
+[Download the tested 2.0.0 release](https://github.com/timmyty/pegassi-towers-free-movement/releases/tag/v2.0.0). The ASI in the installation ZIP is the original marketplace build. Its original C++ changes were unavailable. This repository contains an independent reconstruction based on v1.3.0. The reconstruction passed offline tests and produces a different ASI. In-game equivalence is unverified. See [reconstruction notes](RECONSTRUCTION.md).
 
-The mod checks the game's code before changing anything. On any other game build it stays idle.
+## Installation details
 
-## Install
+For a new installation, copy the contents of the ZIP's `plugins` folder into the `plugins` folder beside `vodka.exe`. The ASI can also create its own default INI. Keep only one copy active across all loaders. For an upgrade, replace just the ASI. Save your old INI outside the plugins folder first. The first launch upgrades the 1.3.0 settings, enables Everywhere and pauses the mod in story missions. Do not use Insert to reload.
 
-1. Install VISE 0.8.0 into your VODKA folder (the folder with `vodka.exe`) as described in the
-   VISE getting-started guide.
-2. Close the game. Copy `SprintJumpMantle.asi` and `SprintJumpMantle.ini` from the zip's `plugins`
-   folder into VISE's `plugins` folder (next to `vodka.exe`: `...\vodka\plugins\`).
-3. Upgrading from the ViceHook versions (1.0–1.2): remove the old `SprintJumpMantle.asi`,
-   `GearLight.asi` or `freemove.asi` from VODKA's `mods` folder so only one copy runs. Your old
-   settings can be kept: copy your old `SprintJumpMantle.ini` into `plugins` instead of the new one
-   (add `WheelKey = auto` and set `ToggleKey = 0x78` if you like the new defaults).
-4. Start the game normally.
+Download the [VISE Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.8.0) separately. The mod uses the game's existing wheel and does not grant items. Some scripted restrictions or unclimbable surfaces may remain.
 
-To uninstall, delete `SprintJumpMantle.asi`, `SprintJumpMantle.ini` and `SprintJumpMantle.log`
-from `plugins`.
+## Settings
 
-## Controls
+Edit `plugins/SprintJumpMantle.ini` while the game is closed.
 
-| Input | Action |
-| --- | --- |
-| Hold **LB** (or **Tab**) → Gear | The game's own gear actions, lit in the home tower |
-| **Ctrl+F9** | Turn the whole mod on/off (off puts the game's limits back) |
-| **Ctrl+Shift+F9** | Write your position to `SprintJumpMantle.log` (for adding zones) |
-
-F9 on its own does nothing, so the shortcut doesn't clash with VODKA's F5/F6/F8 hotkeys.
-
-## Settings (`SprintJumpMantle.ini`)
-
-| Setting | Default | Meaning |
+| Setting | Default | Effect |
 | --- | --- | --- |
-| `Enabled` | 1 | Mod on at start |
-| `ToggleKey` | 0x78 (F9) | Key used with Ctrl (on/off) and Ctrl+Shift (log position) |
-| `Settings` | mask | `mask` lifts only the movement limits; `street` copies the street's whole movement settings (1.0 behaviour) |
-| `Weapons` | 1 | Allow weapons in the zones |
-| `Gear` | 1 | Light up the Gear page in the home tower |
-| `WheelKey` | auto | Keyboard key that opens the wheel: `auto` = the LB key from VODKA's `bindings.ini` (Tab by default), a key name (`Tab`, `Q`, `Mouse4`), a hex key code, or `off` |
-| `Notifications` | 1 | On-screen messages (needs VISE's overlay) |
+| Enabled | 1 | Start with the mod on |
+| Everywhere | 1 | Set to 0 to limit the mod to the boxes in [Zones] |
+| Missions | 0 | Set to 1 to keep the mod active during story missions |
+| Weapons / WeaponSelection | 1 each | Lift weapon restrictions and allow selection |
+| Gear | 1 | Lift gear and wearable restrictions |
+| Controls | 1 | Restore sprint and jump controls disabled by scripts |
+| Notifications | 1 | Show status messages in the VISE HUD |
+| NotificationSize | 1.00 | Scale the bold, bottom-centre messages. Try 1.50 for larger text |
+| LogRules | 1 | Set to 0 to disable the detailed rules log |
 
-## Adding another building
+Ctrl+F9 toggles the mod. Ctrl+Shift+F9 records coordinates. Change ToggleKey to use another key with the same modifiers. Logs include SprintJumpMantle.log, SprintJumpMantle-rules.log and SprintJumpMantle-map.log. Save logs before restarting if reporting an issue.
 
-Custom zones apply to movement and weapons. Edit the zone boxes in `SprintJumpMantle.ini`:
+To uninstall, close the game and move SprintJumpMantle.asi outside plugins. Keep your INI for later or restore your previous version and its matching settings.
 
-```ini
-[Zones]
-Zone1 = -55 -1015 -5 60 -880 300 ; Pegassi Towers (home)
-Zone2 = 20 -1100 -5 100 -1025 300 ; Pegassi Towers (south)
+## Build and test
+
+From an x64 Visual Studio Developer Command Prompt with C++17 and the Windows SDK, run `build.cmd`. It runs the offline gear, VISE bridge and movement restoration tests and builds `build\SprintJumpMantle.asi`. The VISE 0.8.0 C header is included. To test fresh settings, 1.3.0 upgrades and repeat launches, run the following from PowerShell with the VISE developer SDK installed.
+
+```powershell
+.\tests\host.ps1 -HostExe 'C:\path\to\vise-sdk-host.exe'
 ```
 
-Each line is `minX minY minZ maxX maxY maxZ ; name`. Stand in a building, press Ctrl+Shift+F9,
-read the positions in `SprintJumpMantle.log`, and add a box around them as `Zone3`, `Zone4`, and so on.
-
-## How it works
-
-- **Gear** ([src/Gear.h](src/Gear.h)): the home tower's property script registers two restriction
-  entries on its source `0x4017164C`: gear (`0xDE5B19A5`, mask `0x2000`) and some wearables
-  (`0xFF04A867`). While you are in your home lobby or penthouse the plugin removes them with the
-  game's own native (`0x98681D8AAD9781C2`), again every half second and whenever the wheel opens,
-  so the wheel is always built lit. Ctrl+F9 off puts them back (`0xB08642659114809D`); leaving the
-  tower leaves cleanup to the game.
-- **Movement** ([src/SprintJumpMantle.cpp](src/SprintJumpMantle.cpp)), for your character inside a zone:
-  - clears the movement-limit bits of the movement-settings record (rebuilt every frame from placed
-    map volumes) and the motion flags mirrored from it
-  - with `Weapons = 1`, hides the home tower's movement-rule volumes (component type 0x8C) from the
-    game's volume lookup, which also lifts its no-weapons rule
-  - keeps the street movement profile and locomotion tuning (the tower's tuning caps speed below sprint)
-  - opens the game's "inside an interior" checks for sprint, jump and mantle
-  - hides the penthouse map zones (component type 0xA3) that cap sprint
-  - clears a scripted walk-speed cap if one is set
-
-Every patch checks the game's bytes first, leaves a site alone if another mod already hooked it,
-and is undone when the plugin unloads. Nothing on disk is changed.
-
-## Build
-
-- **MinGW-w64** (Linux, WSL or MSYS2): `./build.sh`
-- **Visual Studio**: run `build.cmd` from an x64 Developer Command Prompt (C++17). It runs the
-  offline gear, VISE-bridge and movement-restore tests first, then builds `build\SprintJumpMantle.asi`.
-
-`sdk/vise.h` is the VISE C ABI header from letilav0/VISE v0.8.0 (MIT, see `sdk/LICENSE`).
+The MinGW build script is provided for compatibility and has not been verified for this reconstruction.
 
 ## Credits
 
@@ -113,6 +57,8 @@ and is undone when the plugin unloads. Nothing on disk is changed.
   Indoors feature. This mod's code is its own.
 
 ## Changelog
+
+- **2.0.0** Merged FreeAlways into SprintJumpMantle and expanded gear support beyond Pegassi Towers. Added automatic story mission pauses, weapon selection and movement control settings, larger notifications, and 1.3.0 settings migration. All logs now use the SprintJumpMantle name.
 
 - **1.3.0**: Native VISE plugin (no ViceHook). Gear: the home tower's gear restriction is kept
   off for as long as you are in the home lobby or penthouse, so Show/Hide is always lit (it was
