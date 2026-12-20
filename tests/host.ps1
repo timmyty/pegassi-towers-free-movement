@@ -19,7 +19,7 @@ foreach($kind in 'fresh','upgrade','custom','existing'){
    $before=(Get-FileHash $ini).Hash
  }
  if($kind -eq 'existing'){
-   (Get-Content "$a/SprintJumpMantle.ini" -Raw).Replace('Everywhere = 1','Everywhere = 0').Replace('LogRules = 1','LogRules = 0').Replace('NotificationSize = 1.00','NotificationSize = 1.50') | Set-Content $ini -Encoding ascii
+   (Get-Content "$a/SprintJumpMantle.ini" -Raw).Replace('Everywhere = 1','Everywhere = 0').Replace('Enabled = 1',"Enabled = 1`r`nLogRules = 1").Replace('NotificationSize = 1.00','NotificationSize = 1.50') | Set-Content $ini -Encoding ascii
    $before=(Get-FileHash $ini).Hash
  }
  for($i=0;$i -lt 2;$i++){
@@ -30,12 +30,11 @@ foreach($kind in 'fresh','upgrade','custom','existing'){
    $first=$hash
  }
  $cfg=Get-Content $ini -Raw
- $log=Get-Content "$pl/SprintJumpMantle.log" -Raw
- if($log -notmatch '2.0.0 reconstruction' -or $log -notmatch 'VISE shutdown'){throw 'plugin identity'}
+ if(Get-ChildItem "$pl/SprintJumpMantle*.log"){throw 'unexpected plugin log'}
  if($kind -eq 'upgrade' -or $kind -eq 'custom'){
     if((Get-FileHash "$base/SprintJumpMantle.ini.v130-before-200").Hash -ne $before){throw "backup failed"}
     if($cfg -notmatch 'Everywhere\s*=\s*1' -or $cfg -notmatch 'Missions\s*=\s*0' -or $cfg -notmatch 'WeaponSelection\s*=\s*1'){throw "migration failed"}
-    if($kind -eq 'custom' -and ($log -notmatch 'toggle=0x79' -or $log -notmatch 'gear=0 weapons=0' -or $cfg -notmatch 'Notifications\s*=\s*0')){throw 'custom settings'}
+    if($kind -eq 'custom' -and ($cfg -notmatch 'ToggleKey\s*=\s*0x79' -or $cfg -notmatch 'Gear\s*=\s*0' -or $cfg -notmatch 'Weapons\s*=\s*0' -or $cfg -notmatch 'Notifications\s*=\s*0')){throw 'custom settings'}
  }
  if($kind -eq 'fresh' -and $cfg.Trim() -ne (Get-Content "$repo/SprintJumpMantle.ini" -Raw).Trim()){throw 'defaults differ'}
  if($kind -eq 'existing' -and ($hash -ne $before -or (Test-Path "$pl/SprintJumpMantle-rules.log"))){throw 'existing settings'}

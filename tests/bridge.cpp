@@ -93,7 +93,7 @@ int main(){
     weapon=1;controls=false;weaponSelection=false;applyControls({11,22});
     assert(enables==1&&actions==4);
     on_key(nullptr,VK_F9,1,0);assert(!g_togglePressed);
-    on_key(nullptr,VK_F9,1,VISE_KEY_MOD_CTRL|VISE_KEY_MOD_SHIFT);assert(g_logPressed&&!g_togglePressed);
+    on_key(nullptr,VK_F9,1,VISE_KEY_MOD_CTRL|VISE_KEY_MOD_SHIFT);assert(!g_togglePressed);
     on_key(nullptr,VK_F9,1,VISE_KEY_MOD_CTRL);assert(g_togglePressed);
     vise_draw_api_v1 ui{};ui.size=sizeof ui;
     ui.viewport_width=1920;ui.viewport_height=1080;

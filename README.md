@@ -1,72 +1,52 @@
-# SprintJumpMantle 2.0.0 â€” Sprint, Jump, Mantle, Weapons, Gear Everywhere
+# SprintJumpMantle 2.1.0
+## Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
-Sprint, jump and mantle beyond Pegassi Towers. Unlock the weapon and gear wheels in restricted areas, including the safehouse lobby and penthouse. Use the original Gear page to show or hide your parachute and body armor, or put on and take off your bandana. You still need to own the items.
+Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
 
-Version 2.0.0 includes FreeAlways in one VISE plugin. The mod pauses during story missions by default. Larger, bold notifications stay on screen for 3.5 seconds. Press Ctrl+F9 to toggle the mod or Ctrl+Shift+F9 to log your position.
+### Install
 
-Requires VISE 0.8.0 for Windows x64 and single-player GTA VI Xbox Series build 1.0.2.1 under VODKA. No ViceHook dependency.
+For single-player Windows x64, tested with VODKA game build 1.0.2.1 and the VISE 0.8.0 bundle. VISE is required. ViceHook, BBC Mods and DiveLight are optional.
 
-Close the game and back up your INI. Remove standalone FreeAlways.asi and any older SprintJumpMantle or GearLight ASIs. Install SprintJumpMantle.asi in the runner's plugins folder. Keep your existing 1.3.0 INI for automatic migration or use the included defaults for a fresh install. Restart normally.
+1. Close the game. Back up your current ASI and INI. Disable duplicate copies of SprintJumpMantle and standalone versions of FreeAlways or GearLight.
+2. Extract the release ZIP into the game runner directory containing vodka.exe. The plugin belongs in \`plugins/SprintJumpMantle.asi\`.
+3. Launch normally. A fresh installation creates \`plugins/SprintJumpMantle.ini\`. Updates preserve existing 2.x settings. Restart the game after changing settings. Avoid hot reload.
 
-## Download and source
+### Controls
 
-[Download the tested 2.0.0 release](https://github.com/timmyty/pegassi-towers-free-movement/releases/tag/v2.0.0). The ASI in the installation ZIP is the original marketplace build. Its original C++ changes were unavailable. This repository contains an independent reconstruction based on v1.3.0. The reconstruction passed offline tests and produces a different ASI. In-game equivalence is unverified. See [reconstruction notes](RECONSTRUCTION.md).
+- **Ctrl+F9** toggles the mod. The Ctrl key can still trigger diving while swimming.
+- Use the usual weapon and item wheels. Press **A** on a highlighted wearable. No extra action is required for icon updates.
+- The HUD shows enable, disable and mission status. The release has no position shortcut, prop previews or plugin log files. VISE can still record plugin initialization.
 
-## Installation details
+### Settings
 
-For a new installation, copy the contents of the ZIP's `plugins` folder into the `plugins` folder beside `vodka.exe`. The ASI can also create its own default INI. Keep only one copy active across all loaders. For an upgrade, replace just the ASI. Save your old INI outside the plugins folder first. The first launch upgrades the 1.3.0 settings, enables Everywhere and pauses the mod in story missions. Do not use Insert to reload.
-
-Download the [VISE Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.8.0) separately. The mod uses the game's existing wheel and does not grant items. Some scripted restrictions or unclimbable surfaces may remain.
-
-## Settings
-
-Edit `plugins/SprintJumpMantle.ini` while the game is closed.
-
-| Setting | Default | Effect |
+| INI entry | Default | Purpose |
 | --- | --- | --- |
-| Enabled | 1 | Start with the mod on |
-| Everywhere | 1 | Set to 0 to limit the mod to the boxes in [Zones] |
-| Missions | 0 | Set to 1 to keep the mod active during story missions |
-| Weapons / WeaponSelection | 1 each | Lift weapon restrictions and allow selection |
-| Gear | 1 | Lift gear and wearable restrictions |
-| Controls | 1 | Restore sprint and jump controls disabled by scripts |
-| Notifications | 1 | Show status messages in the VISE HUD |
-| NotificationSize | 1.00 | Scale the bold, bottom-centre messages. Try 1.50 for larger text |
-| LogRules | 1 | Set to 0 to disable the detailed rules log |
+| Enabled | 1 | Start enabled |
+| ToggleKey | 0x78 | F9 with Ctrl |
+| Everywhere | 1 | Set to 0 to limit overrides to configured Zones |
+| Missions | 0 | Pause overrides during story missions |
+| Weapons / WeaponSelection | 1 each | Weapon permissions and selection |
+| Gear / Controls | 1 each | Gear permissions and control handling |
+| Underwater / Vehicles | 1 each | Swimming and vehicle support |
+| WheelChecks | 1 | Context checks for the original wheel |
+| WaterGrenades | 0 | Experimental submerged grenade timing, opt in only |
+| Notifications / NotificationSize | 1 / 1.00 | HUD visibility and scale |
 
-Ctrl+F9 toggles the mod. Ctrl+Shift+F9 records coordinates. Change ToggleKey to use another key with the same modifiers. Logs include SprintJumpMantle.log, SprintJumpMantle-rules.log and SprintJumpMantle-map.log. Save logs before restarting if reporting an issue.
+Older configuration files can contain LogRules. The release ignores that setting. A sample configuration is included in the source archive.
 
-To uninstall, close the game and move SprintJumpMantle.asi outside plugins. Keep your INI for later or restore your previous version and its matching settings.
+### Coverage and limitations
 
-## Build and test
+- Swimming tests covered a pistol, two longarms, the underwater weapon, binoculars, a handheld flashlight, body armor and a parachute. The fishing rod can be equipped while swimming. Casting is disabled.
+- Hat and sunglasses icons and Put On worked with the tested first-slot items. Other styles may need one put-on and removal on land for that session. Different characters and outfits still need coverage.
+- Vehicle and aircraft support varies by seat and item. Underwater cigarettes and cigars are unsupported. The preview and experimental tobacco overrides have been removed.
+- DiveLight is a separate plugin. This package does not install or change it.
 
-From an x64 Visual Studio Developer Command Prompt with C++17 and the Windows SDK, run `build.cmd`. It runs the offline gear, VISE bridge and movement restoration tests and builds `build\SprintJumpMantle.asi`. The VISE 0.8.0 C header is included. To test fresh settings, 1.3.0 upgrades and repeat launches, run the following from PowerShell with the VISE developer SDK installed.
+### Roadmap
 
-```powershell
-.\tests\host.ps1 -HostExe 'C:\path\to\vise-sdk-host.exe'
-```
+Check more accessory variants and characters, longarm reloads, vehicle seats, aircraft and submerged explosives. Revisit wet cigarettes and cigars only after reliable placement and cleanup are available.
 
-The MinGW build script is provided for compatibility and has not been verified for this reconstruction.
+### Building from source
 
-## Credits
+Open an x64 Visual Studio developer prompt with MSVC and the Windows SDK. Run \`build.cmd\` from the source directory. It runs offline gameplay tests and produces \`build/SprintJumpMantle.asi\`. Run \`tests/host.ps1 -HostExe <path-to-vise-sdk-host.exe>\` in PowerShell for INI and plugin lifecycle checks. The SDK header and its license are in \`sdk/\`.
 
-- [VISE](https://github.com/letilav0/VISE) for the plugin framework and SDK.
-- [SixCore](https://gta6-mods.io/mods/sixcore) for the native traces used to identify the gear restriction.
-- The movement-bit masks, the motion-flag mask and the scripted walk-cap fields follow what the
-  VIper Safehouses mod (GPL-3.0, github.com/viper-mods/mod-safehouses) documents for its Sprint
-  Indoors feature. This mod's code is its own.
-
-## Changelog
-
-- **2.0.0** Merged FreeAlways into SprintJumpMantle and expanded gear support beyond Pegassi Towers. Added automatic story mission pauses, weapon selection and movement control settings, larger notifications, and 1.3.0 settings migration. All logs now use the SprintJumpMantle name.
-
-- **1.3.0**: Native VISE plugin (no ViceHook). Gear: the home tower's gear restriction is kept
-  off for as long as you are in the home lobby or penthouse, so Show/Hide is always lit (it was
-  intermittent when it was only lifted while LB was held); the penthouse area now covers every
-  balcony and the helipad stairs; keyboard support (`WheelKey`, Tab by default). On/off moved to
-  **Ctrl+F9** (F6 is VODKA's cursor-lock hotkey), position log to **Ctrl+Shift+F9**.
-- **1.2.0**: Gear, weapons and movement combined in one ViceHook ASI. F6 restores penthouse movement limits when toggled off.
-- **1.1.3**: Renamed to `SprintJumpMantle` (asi, ini, log). An existing `freemove.ini` is copied on first start.
-- **1.1.2**: Weapons allowed in the home tower (`Weapons`); only movement bits cleared (`Settings = mask`);
-  walk-speed cap cleared; home zone wider at the doors; coexistence with other hooks; patches undone on unload.
-- **1.0.0**: First release. Sprint, jump and mantle in the Pegassi Towers lobby and penthouse and in the south tower.
+Based on timmyty/pegassi-towers-free-movement v1.3.0 and the reconstructed 2.0.0 implementation. Wheel layout and wardrobe integration references include fxceless/bbc-mods. See LICENSE for terms.
