@@ -2,7 +2,11 @@
 // Leave inventory lookup and earlier per-instance checks in place.
 namespace equip {
 #include "SwimUse.inl"
-struct Entry { uintptr_t spec; uint64_t kind; ULONGLONG seen; };
+#include "Seat.inl"
+int swimUse::seatAnswer(uintptr_t from,uintptr_t spec){
+    return from-0x1466a6e>0x1466b8e-0x1466a6e||!spec?-1:seatUse::flagAnswer(from,*reinterpret_cast<const unsigned*>(spec+0x20));
+}
+struct Entry { uintptr_t spec; uint64_t kind; ULONGLONG seen,ever; };
 struct Cache {
     Entry entries[128]{};
     unsigned cursor=0;
@@ -14,10 +18,13 @@ struct Cache {
         if(!spec||!ped)return allowed;
         if(!dry&&(!underwater||allowed))return allowed;
         for(auto& x:entries)if(x.spec==spec&&x.kind==kind){
-            if(dry){x.seen=allowed?now:0;return allowed;}
+            if(dry){x.seen=allowed?now:0;if(allowed)x.ever=now;return allowed;}
+            // In a seat it lasts for the whole ride. Getting in refuses weapons for a moment and a flight
+            // can take longer than five minutes.
+            if(seatUse::riding(ped))return x.ever!=0;
             return x.seen&&now-x.seen<300000;
         }
-        if(dry&&allowed)entries[cursor++%128]={spec,kind,now};
+        if(dry&&allowed)entries[cursor++%128]={spec,kind,now,now};
         return allowed;
     }
 } actions,cache,tools,guidCache,commitCache;
@@ -37,8 +44,49 @@ bool swimTool(unsigned id,unsigned mode){
     if(id==0x362c337e||swimUse::longarm(id))return g_weaponsOn&&weaponSelection;
     return g_gearOn&&(id==0xa120af7b||id==0xeba4bbde||id==0xccca787d);
 }
+// 1466850 asks whether a weapon may be used while swimming, unless option +0F says to skip that. Every other
+// question, such as ownership and slot, is still asked. So nothing has to be seen on foot first.
+struct Allowed{unsigned key=0;Entity guid{};ULONGLONG at=0;} wetAllowed[48];   // under lock
+unsigned wetNext=0;
+bool wetWeapon(unsigned key){
+    return phase.load()==2&&promptsWater.load()&&waterMode&&g_weaponsOn&&weaponSelection&&g_active.load()&&GetTickCount64()<=until.load()&&
+        key&&key!=seatUse::hands&&key!=seatUse::none&&key!=seatUse::saw&&key!=0xa120af7b&&key!=0xeba4bbde&&key!=0xccca787d;
+}
+void wetRemember(unsigned key,Entity guid){
+    AcquireSRWLockExclusive(&lock);
+    Allowed* to=nullptr;
+    for(auto& x:wetAllowed)if(x.key==key&&same(x.guid,guid)){to=&x;break;}
+    if(!to)to=&wetAllowed[wetNext++%48];
+    *to={key,guid,GetTickCount64()};
+    ReleaseSRWLockExclusive(&lock);
+}
+bool wetKnown(unsigned key,const Entity* guid){
+    bool yes=false;
+    AcquireSRWLockShared(&lock);
+    for(const auto& x:wetAllowed)if(x.key&&GetTickCount64()-x.at<15000&&(!key||x.key==key)&&(!guid||same(x.guid,*guid)))yes=true;
+    ReleaseSRWLockShared(&lock);
+    return yes;
+}
 bool test(uintptr_t ped,uintptr_t entry,const unsigned char* options){
     bool ok=reinterpret_cast<bool(*)(uintptr_t,uintptr_t,const unsigned char*)>(original)(ped,entry,options);
+    if(!ok&&entry&&options&&seatUse::riding(ped)){
+        uintptr_t gun=0;memcpy(&gun,reinterpret_cast<const void*>(entry+0x78),sizeof gun);
+        if(gun&&seatUse::needsStop(*reinterpret_cast<const unsigned*>(gun+0x20)))return false;
+        if(gun&&seatUse::choose(reinterpret_cast<seatUse::Choose>(original),ped,entry,options,*reinterpret_cast<const unsigned*>(gun+0x20)))return true;
+    }
+    if(!ok&&entry&&options&&ped&&ped==g_playerPed.load()&&phase.load()==2&&promptsWater.load()&&!seatUse::riding(ped)){
+        uintptr_t gun=0;memcpy(&gun,reinterpret_cast<const void*>(entry+0x78),sizeof gun);
+        const unsigned key=gun?*reinterpret_cast<const unsigned*>(gun+0x20):0;
+        if(wetWeapon(key)){
+            alignas(8) unsigned char copy[0x20]{};
+            memcpy(copy,options,0x14);copy[0xf]=1;
+            if(reinterpret_cast<bool(*)(uintptr_t,uintptr_t,const unsigned char*)>(original)(ped,entry,copy)){
+                Entity guid{};memcpy(&guid,reinterpret_cast<const void*>(entry+0x20),sizeof guid);
+                wetRemember(key,guid);swimUse::note(key,gun);
+                return true;
+            }
+        }
+    }
     if(!entry||!phase.load()||ped!=g_playerPed.load()||!options)return ok;
     uintptr_t spec=0;
     memcpy(&spec,reinterpret_cast<const void*>(entry+0x78),sizeof spec);
@@ -101,7 +149,20 @@ using Commit=bool(*)(uintptr_t,const Entity*,uintptr_t,unsigned,bool,const void*
 void* commitOrig=nullptr;
 vise_handle_t commitId{};
 bool commit(uintptr_t ped,const Entity* guid,uintptr_t spec,unsigned slot,bool notify,const void* opts){
+    seatUse::approved=0;
     const bool ok=reinterpret_cast<Commit>(commitOrig)(ped,guid,spec,slot,notify,opts);
+    const unsigned seated=seatUse::approved;seatUse::approved=0;
+    if(!ok&&seated&&guid&&guid->a&&guid->b&&seatUse::mayHold(ped,seated)){seatUse::note('k',seated,ok,true);return true;}
+    if(spec&&slot<2&&seatUse::gliding.load()&&guid&&guid->a&&guid->b){
+        const unsigned key=*reinterpret_cast<const unsigned*>(spec+0x20);
+        if(ok){if(seatUse::lifted.load()==key)seatUse::lifted=0;}
+        else if(seatUse::mayHold(ped,key)){seatUse::lifted=key;seatUse::note('k',key,ok,true);return true;}
+    }
+    if(!ok&&spec&&seatUse::riding(ped)&&seatUse::needsStop(*reinterpret_cast<const unsigned*>(spec+0x20)))return false;
+    if(!ok&&spec&&guid&&guid->a&&guid->b&&ped&&ped==g_playerPed.load()){
+        const unsigned key=*reinterpret_cast<const unsigned*>(spec+0x20);
+        if(wetWeapon(key)&&wetKnown(key,guid)){swimUse::note(key,spec);return true;}
+    }
     const unsigned mode=phase.load();
     if(!mode||!ped||ped!=g_playerPed.load()||!g_active.load()||!spec||!guid||!guid->a||!guid->b||
        slot>17||!(0x3c003u&(1u<<slot))||GetTickCount64()>until.load())return ok;
@@ -116,6 +177,10 @@ bool commit(uintptr_t ped,const Entity* guid,uintptr_t spec,unsigned slot,bool n
 }
 bool actionCheck(const uintptr_t* request){
     bool ok=reinterpret_cast<bool(*)(const uintptr_t*)>(actionOriginal)(request);
+    if(request&&request[1]&&seatUse::riding(request[0])){
+        const unsigned action=*reinterpret_cast<const unsigned*>(request[1]+0x48);
+        seatUse::learn(action,ok);seatUse::note('a',action,ok,ok);
+    }
     if(!request||!phase.load()||!request[1]||request[0]!=g_playerPed.load())return ok;
     unsigned type=0;
     memcpy(&type,reinterpret_cast<const void*>(request[1]+0x48),4);
@@ -130,6 +195,7 @@ bool actionCheck(const uintptr_t* request){
 bool enabledCheck(uintptr_t ped,const Entity* guid,unsigned char* enabled){
     bool found=reinterpret_cast<bool(*)(uintptr_t,const Entity*,unsigned char*)>(guidOriginal)(ped,guid,enabled);
     // A failed inventory lookup is never converted into a success.
+    if(found&&enabled&&!*enabled&&guid&&guid->a&&guid->b&&ped==g_playerPed.load()&&wetWeapon(1)&&wetKnown(0,guid)){*enabled=1;return found;}
     if(found&&enabled&&guid&&guid->a&&guid->b&&phase.load()&&
        evaluate(guidCache,ped,guid->a,guid->b,*enabled!=0))*enabled=1;
     return found;
@@ -141,6 +207,7 @@ void scope(unsigned mode){
 void install(){
     if((!waterMode&&!vehicleMode)||!wheelChecks||!hostApi->register_hook||!hostApi->unregister_hook)return;
     swimUse::attach();
+    seatUse::attach();gameAim::attach();if(binocularScan)spotting::attach();
     if(g_gearOn&&!actionId.id){
         static constexpr uint8_t bytes[]={0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x58};
         vise_hook_desc_v1 desc{sizeof desc,0,0x18d5c10,(void*)&actionCheck,&actionOriginal,bytes,sizeof bytes,0};
@@ -173,10 +240,10 @@ void install(){
 }
 void clear(){
     phase=0;swimUse::reset();
-    AcquireSRWLockExclusive(&lock);actions={};cache={};tools={};guidCache={};commitCache={};ReleaseSRWLockExclusive(&lock);
+    AcquireSRWLockExclusive(&lock);actions={};cache={};tools={};guidCache={};commitCache={};for(auto& x:wetAllowed)x={};ReleaseSRWLockExclusive(&lock);
 }
 void detach(){
-    phase=0;
+    phase=0;seatUse::detach();gameAim::detach();spotting::detach();
     if(swimUse::hook.id)hostApi->unregister_hook(hostApi->ctx,swimUse::hook);
     swimUse::hook={};
     if(id.id)hostApi->unregister_hook(hostApi->ctx,id);

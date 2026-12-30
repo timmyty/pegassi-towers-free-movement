@@ -1,14 +1,18 @@
-// SprintJumpMantle 2.1.0, local source reconstruction based on v1.3.0.
+// SprintJumpMantle 2.1.27, local source reconstruction based on v1.3.0.
 // Single-player VODKA 1.0.2.1 and VISE 0.8.0. Build using build.cmd or build.sh.
 // See README.md for compatibility and build instructions.
 #define NOMINMAX
 #include <windows.h>
-#include <Xinput.h>
+#include <xinput.h>
 #include "Gear.h"
 #include "../sdk/vise.h"
 #include <algorithm>
 #include <string>
 #include <cmath>
+#if !defined(_MSC_VER) && !defined(__clang__)
+// MinGW: same compare-exchange as the MSVC intrinsic (destination, exchange, comparand).
+static inline char _InterlockedCompareExchange8(volatile char* d,char x,char c){return __sync_val_compare_and_swap(d,c,x);}
+#endif
 #ifdef _MSC_VER
 #include <intrin.h>
 #define SJM_RETURN_ADDRESS() _ReturnAddress()
@@ -46,8 +50,12 @@ bool g_streetMode = false;
 bool g_weaponsOn = true;
 bool g_gearOn = true;
 bool wheelChecks=true,waterMode=true,vehicleMode=true,wetGrenades=false;
+bool seatLog=false;       // SprintJumpMantle-seat.log, for finding faults
+bool binocularScan=true;  // tag and study through binoculars in a seat and in the water
+bool holdScopeUp=false;   // hold the gun's scope up to the eye although the game's own camera is used
 bool missions=false,weaponSelection=true,controls=true;
 float notificationSize=1.0f;
+ULONGLONG notificationMs=2000;   // 2.1.1: was 3500 ms
 gear::Filter filter;
 struct Zone { float x0, y0, z0, x1, y1, z1; char name[64]; };
 std::vector<Zone> g_zones;
@@ -67,35 +75,35 @@ SRWLOCK hudLock=SRWLOCK_INIT;
 char message[192]{};
 ULONGLONG expiry=0;
 vise_str_view_t view(const char* p){return {p,strlen(p)};}
+namespace contexts{void drawMark(const vise_draw_api_v1*);void drawScope(const vise_draw_api_v1*);}
 void VISE_CALL render(void*,const vise_draw_api_v1* draw){
     if(!draw)return;
+    if(draw->viewport_width>0&&draw->viewport_height>0){contexts::drawScope(draw);contexts::drawMark(draw);}
     char copy[sizeof message]{};
+    const ULONGLONG now=GetTickCount64();ULONGLONG until=0;
     AcquireSRWLockShared(&hudLock);
-    if(GetTickCount64()<expiry) memcpy(copy,message,sizeof copy);
+    if(now<expiry){memcpy(copy,message,sizeof copy);until=expiry;}
     ReleaseSRWLockShared(&hudLock);
     if(!*copy || draw->viewport_width<=0 || draw->viewport_height<=0)return;
-    float w=draw->viewport_width,h=draw->viewport_height;
-    const float x=w*.5f,y=h*.82f;
+    // 2.1.2: bottom left, where other mods put their notices. Text is .019 of the screen height,
+    // in a box .040 tall. Its bottom edge is at .79, clear of the minimap and of other mods'
+    // notices, which end at .90. Drawn here, with no other mod involved.
+    const float w=draw->viewport_width,h=draw->viewport_height;
     const bool px=draw->size>=offsetof(vise_draw_api_v1,measure_text_px)+sizeof(draw->measure_text_px)
                     && draw->draw_text_px && draw->measure_text_px;
     if(!px && !draw->draw_text)return;
-    float size=std::clamp(h/22.f*notificationSize,14.f,150.f);
+    const ULONGLONG left=until>now?until-now:0;
+    const float fade=left<400?float(left)/400.f:1.f;
+    const float size=.019f*h*notificationSize,tall=(.021f+.019f*notificationSize)*h,y=.79f*h-tall;
     float tw=0,th=0;
-    auto measure=[&]{
-        if(px)draw->measure_text_px(draw->ctx,view(copy),size,VISE_TEXT_WEIGHT_BOLD,&tw,&th);
-        else if(draw->measure_text)draw->measure_text(draw->ctx,view(copy),size/16.f,&tw,&th);
-        else {tw=float(strlen(copy))*size*.56f;th=size;}
-    };
-    measure();
-    if(tw+size*1.2f>w*.94f){
-        size*=w*.94f/(tw+size*1.2f);
-        measure();
+    if(px)draw->measure_text_px(draw->ctx,view(copy),size,VISE_TEXT_WEIGHT_REGULAR,&tw,&th);
+    const float wide=std::max(.30f*w,tw+.022f*w);
+    if(draw->draw_rect){
+        draw->draw_rect(draw->ctx,.015f*w,y,wide,tall,.055f,.067f,.094f,.91f*fade,0);
+        draw->draw_rect(draw->ctx,.015f*w,y,.004f*w,tall,1,.243f,.604f,fade,0);
     }
-    if(draw->draw_rect)
-        draw->draw_rect(draw->ctx,x-tw/2-size*.6f,y-th/2-size*.28f,tw+size*1.2f,th+size*.56f,
-                        .035f,.045f,.06f,.88f,size*.32f);
-    if(px)draw->draw_text_px(draw->ctx,x,y-th/2,view(copy),size,VISE_TEXT_WEIGHT_BOLD,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
-    else draw->draw_text(draw->ctx,x,y-th/2,view(copy),size/16.f,1,1,1,1,VISE_TEXT_ALIGN_CENTER);
+    if(px)draw->draw_text_px(draw->ctx,.026f*w,y+.009f*h,view(copy),size,VISE_TEXT_WEIGHT_REGULAR,.949f,.949f,.969f,fade,VISE_TEXT_ALIGN_LEFT);
+    else draw->draw_text(draw->ctx,.026f*w,y+.009f*h,view(copy),size/16.f,.949f,.949f,.969f,fade,VISE_TEXT_ALIGN_LEFT);
 }
 // ---- patch registry: original bytes of every site we patch, restored on unload ----------------
 struct Patch { uint8_t* at; uint8_t orig[24]; size_t n; };
@@ -116,7 +124,7 @@ void notify(const char* s){
     if(!g_notifyOn)return;
     AcquireSRWLockExclusive(&hudLock);
     snprintf(message,sizeof message,"%s",s);
-    expiry=GetTickCount64()+3500;
+    expiry=GetTickCount64()+notificationMs;
     ReleaseSRWLockExclusive(&hudLock);
 }
 
@@ -131,7 +139,7 @@ bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... arg
 
 void write_default_ini(const wchar_t* path){
     if(FILE* f=_wfopen(path,L"w")){
-        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.1.0 (VISE)
+        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.1.27 (VISE)
 ; Read at game start.
 [General]
 Enabled = 1
@@ -141,9 +149,11 @@ ToggleKey = 0x78
 Everywhere = 1
 ; 0 = hand control back to the game while a story mission runs (default); 1 = stay active in missions too.
 Missions = 0
-; On-screen messages (1 = on) and their size (1.0 = default, 1.5 = half again as big).
+; On-screen messages at bottom left (1 = on), their size (1.0 = default, 1.5 = half again as big)
+; and how long each stays on screen, in seconds.
 Notifications = 1
 NotificationSize = 1.00
+NotificationSeconds = 2.0
 ; mask = lift only the movement limits (default); street = also copy the street's whole movement settings.
 Settings = mask
 ; 1 = allow weapons where the game forbids them (safehouse rule areas, weapon-selection lock).
@@ -157,6 +167,12 @@ Vehicles = 1
 WheelChecks = 1
 ; Try the original grenade event for a submerged player grenade still live after 4 game seconds.
 WaterGrenades = 0
+; Scopes in a seat: 0 = only the game's own scope view (default); 1 = also hold the gun up to the camera.
+HoldScopeUp = 0
+; Tag and study people and vehicles through binoculars while riding or swimming (1 = on).
+BinocularScan = 1
+; 1 = write what happens in seats and under the parachute to SprintJumpMantle-seat.log, for bug reports.
+SeatLog = 0
 ; 1 = lift gear restrictions (Show/Hide parachute and armor, wearables) wherever the game sets them.
 Gear = 1
 ; Restriction keys to hold back (hex). DE5B19A5 = gear (mask 0x2000), FF04A867 = wearables.
@@ -234,10 +250,17 @@ void load_config() {
             else if (!_stricmp(key, "WheelChecks")) wheelChecks=strtol(val,nullptr,0)!=0;
             else if (!_stricmp(key, "Vehicles")) vehicleMode=strtol(val,nullptr,0)!=0;
             else if (!_stricmp(key, "WaterGrenades")) wetGrenades=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key, "SeatLog")) seatLog=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key, "BinocularScan")) binocularScan=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key, "HoldScopeUp")) holdScopeUp=strtol(val,nullptr,0)!=0;
             else if (!_stricmp(key, "Gear")) g_gearOn = strtol(val, nullptr, 0) != 0;
             else if (!_stricmp(key,"Controls")) controls=strtol(val,nullptr,0)!=0;
             else if (!_stricmp(key,"Missions")) missions=strtol(val,nullptr,0)!=0;
             else if (!_stricmp(key,"WeaponSelection")) weaponSelection=strtol(val,nullptr,0)!=0;
+            else if (!_stricmp(key,"NotificationSeconds")){
+                float v=strtof(val,nullptr);
+                if(std::isfinite(v)&&v>0)notificationMs=ULONGLONG(std::clamp(v,0.5f,10.f)*1000.f);
+            }
             else if (!_stricmp(key,"NotificationSize")){
                 float v=strtof(val,nullptr);
                 if(std::isfinite(v)&&v>0)notificationSize=std::clamp(v,0.25f,4.f);
@@ -994,7 +1017,7 @@ bool start_game(){
     registerRules();
     contexts::wheel::attach();
     contexts::equip::install();
-
+    
     install_rebuild_hook();
     install_apply_hook();
     install_profile_hook();
@@ -1053,7 +1076,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
     if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
     if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
-    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.1.0"),view("timmyty")};
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.1.27"),view("timmyty")};
     // Acquire the gameplay guard only after matching the title.
     hostApi=host;
     auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
@@ -1069,9 +1092,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     registerRules();
     if(host->register_key && host->unregister_key &&
        host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
-    if(g_notifyOn && host->register_hud && host->unregister_hud &&
+    if((g_notifyOn||(g_weaponsOn&&vehicleMode)) && host->register_hud && host->unregister_hud &&
        host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
-    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.1.0 initialized for VISE"));
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.1.27 initialized for VISE"));
     return VISE_OK;
 }
 

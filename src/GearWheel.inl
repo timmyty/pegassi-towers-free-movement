@@ -38,7 +38,7 @@ template<class T> bool snapshot(uintptr_t ptr,T& v){
 void inspect(uintptr_t addr,unsigned mode,bool wear=false){
     unsigned field=wear?0x150:(addr&7)==7?0x13f:(addr&7)==1?0x151:(addr&7)==0?0x70:(addr&7)==6?0x13e:0;
     if(!field||addr<0x11000)return;
-
+    
     uintptr_t root=addr-field;
     unsigned char data[0x1b0];
     if(!snapshot(root,data))return;
@@ -85,7 +85,7 @@ void inspectTile(uintptr_t t,unsigned offset=0){
     if(phase==2&&t>=0x11000&&!(t&7)&&g_active.load()&&gearWheel.load()&&
        GetTickCount64()<expires.load()){
         const bool graphicsOnly=GetTickCount64()>=itemsUntil.load()||offset==24||offset==28||offset==29||offset==136;
-
+    
         struct Tile{uint64_t type;unsigned slot,copy;uint64_t icon;unsigned char flags[8];} tile{};
         if(snapshot(t,tile)&&tileEligible(tile.slot,tile.copy,tile.flags[0],tile.flags[7],tile.type,tile.icon)){
             bool accessory=tile.slot==2||tile.slot==6;

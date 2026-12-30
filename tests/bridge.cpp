@@ -39,13 +39,13 @@ vise_status_t VISE_CALL reg(void*,const vise_hook_desc_v1* d,vise_handle_t* id){
 vise_status_t VISE_CALL unreg(void*,vise_handle_t){++unhooks;return VISE_OK;}
 float pixels=0;int boxes=0;
 void VISE_CALL measure(void*,vise_str_view_t t,float px,int32_t weight,float* w,float* h){
-    assert(weight==VISE_TEXT_WEIGHT_BOLD);*w=px*float(t.len)*.5f;*h=px;
+    assert(weight==VISE_TEXT_WEIGHT_REGULAR);*w=px*float(t.len)*.5f;*h=px;
 }
 void VISE_CALL draw(void*,float,float,vise_str_view_t,float px,int32_t weight,float,float,float,float,int32_t){
-    assert(weight==VISE_TEXT_WEIGHT_BOLD);pixels=px;
+    assert(weight==VISE_TEXT_WEIGHT_REGULAR);pixels=px;
 }
 void VISE_CALL box(void*,float x,float y,float w,float h,float,float,float,float,float rounding){
-    assert(x>=0&&y>=0&&w>0&&h>0&&rounding>0);++boxes;
+    assert(x>=0&&y>=0&&w>0&&h>0&&rounding>=0);++boxes;
 }
 }
 int main(){
@@ -99,10 +99,10 @@ int main(){
     ui.viewport_width=1920;ui.viewport_height=1080;
     ui.draw_text_px=draw;ui.measure_text_px=measure;ui.draw_rect=box;
     ui.draw_text=[](void*,float,float,vise_str_view_t,float,float,float,float,float,int32_t){assert(false);};
+    // 2.1.2: the notice box of ViceHook, a panel and its accent bar. Text is .019 of the height.
     notify("Test");render(nullptr,&ui);
-    assert(boxes==1&&pixels>45&&expiry>=GetTickCount64()+3300);
-    notificationSize=1.5f;render(nullptr,&ui);assert(pixels>70);
-    ui.viewport_width=360;notify("SprintJumpMantle paused for the mission");render(nullptr,&ui);assert(pixels<20);
-    expiry=0;render(nullptr,&ui);assert(boxes==3);
+    assert(boxes==2&&fabsf(pixels-20.52f)<.01f&&expiry>GetTickCount64()+notificationMs-500);
+    notificationSize=1.5f;render(nullptr,&ui);assert(boxes==4&&fabsf(pixels-30.78f)<.01f);
+    expiry=0;render(nullptr,&ui);assert(boxes==4);
     puts("VISE bridge passed: rule hooks, missions, weapons, controls, shortcuts and HUD.");
 }

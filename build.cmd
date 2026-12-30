@@ -9,7 +9,7 @@ if not errorlevel 0 exit /b 1
 build\gear-test.exe
 if errorlevel 1 exit /b 1
 if not errorlevel 0 exit /b 1
-for %%t in (bridge restore contexts) do (
+for %%t in (bridge restore notices contexts) do (
     cl %FLAGS% tests\%%t.cpp /Fobuild\%%t.obj /Febuild\%%t.exe user32.lib winmm.lib
     if errorlevel 1 exit /b 1
     if not errorlevel 0 exit /b 1

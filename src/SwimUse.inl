@@ -65,9 +65,12 @@ bool decide(uintptr_t spec,unsigned bit,uintptr_t ret,bool ok){
     if(ok||n==3||i>=4)return ok;
     return true;
 }
+int seatAnswer(uintptr_t from,uintptr_t spec);   // Seat.inl
 bool queryFlag(uintptr_t spec,unsigned bit){
     auto from=reinterpret_cast<uintptr_t>(SJM_RETURN_ADDRESS())-g_base;
     bool ok=reinterpret_cast<bool(*)(uintptr_t,unsigned)>(original)(spec,bit);
+    const int seat=seatAnswer(from,spec);
+    if(seat>=0)return seat!=0;
     return bit==24?decide(spec,bit,from,ok):ok;
 }
 void selectKey(unsigned key,ULONGLONG now){
@@ -78,7 +81,7 @@ void reset(){
     selectKey(0,GetTickCount64());for(auto& p:owned)p=0;
 }
 void attach(){
-    if(hook.id||!waterMode)return;
+    if(hook.id||(!waterMode&&!vehicleMode))return;
     static constexpr uint8_t bytes[]={0x89,0xd0,0xc1,0xe8,0x05,0x8b,0x44,0x81,0x74,0x0f,0xa3,0xd0,0x0f,0x92,0xc0};
     vise_hook_desc_v1 d{sizeof d,0,0x50e1330,(void*)&queryFlag,&original,bytes,sizeof bytes,0};
     auto st=hostApi->register_hook(hostApi->ctx,&d,&hook);
