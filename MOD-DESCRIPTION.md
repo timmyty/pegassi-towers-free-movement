@@ -1,4 +1,4 @@
-# SprintJumpMantle 2.1.27 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
+# SprintJumpMantle 2.2.0 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
 Unlock sprinting, jumping, mantling, weapons and gear at the safehouse and in other restricted areas. Use the original LB wheel to show or hide your parachute and body armor, manage wearables, and select owned weapons.
 

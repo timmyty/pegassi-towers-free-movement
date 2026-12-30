@@ -1,4 +1,4 @@
-// SprintJumpMantle 2.1.27, local source reconstruction based on v1.3.0.
+// SprintJumpMantle 2.2.0, local source reconstruction based on v1.3.0.
 // Single-player VODKA 1.0.2.1 and VISE 0.8.0. Build using build.cmd or build.sh.
 // See README.md for compatibility and build instructions.
 #define NOMINMAX
@@ -139,7 +139,7 @@ bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... arg
 
 void write_default_ini(const wchar_t* path){
     if(FILE* f=_wfopen(path,L"w")){
-        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.1.27 (VISE)
+        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.2.0 (VISE)
 ; Read at game start.
 [General]
 Enabled = 1
@@ -1076,7 +1076,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
     if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
     if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
-    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.1.27"),view("timmyty")};
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.2.0"),view("timmyty")};
     // Acquire the gameplay guard only after matching the title.
     hostApi=host;
     auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
@@ -1094,7 +1094,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
        host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
     if((g_notifyOn||(g_weaponsOn&&vehicleMode)) && host->register_hud && host->unregister_hud &&
        host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
-    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.1.27 initialized for VISE"));
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.2.0 initialized for VISE"));
     return VISE_OK;
 }
 

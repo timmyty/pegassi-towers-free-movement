@@ -1,4 +1,4 @@
-# SprintJumpMantle 2.1.27
+# SprintJumpMantle 2.2.0
 ## Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
 Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
@@ -51,7 +51,7 @@ Older configuration files can contain LogRules. The release ignores that setting
 - Tagging through binoculars in vehicles and in the water.
 - Helicopters hover while a longarm, binoculars or the flashlight is out.
 - Smoking in planes and helicopters, cigars included.
-- 2.1.27: taking out a longarm or the binoculars under a parachute shows which button does what, every time.
+- Taking out a longarm or the binoculars under a parachute shows which button does what.
 
 ### Coverage and limitations
 
