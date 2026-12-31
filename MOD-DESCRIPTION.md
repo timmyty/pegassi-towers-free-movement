@@ -1,4 +1,4 @@
-# SprintJumpMantle 2.2.0 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
+# SprintJumpMantle 2.2.1 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
 Unlock sprinting, jumping, mantling, weapons and gear at the safehouse and in other restricted areas. Use the original LB wheel to show or hide your parachute and body armor, manage wearables, and select owned weapons.
 
@@ -6,7 +6,7 @@ New since 2.1.0: take out and fire pistols and longarms as a pilot, driver, moto
 
 Under a parachute RB fires and L3 looks through the scope. In a helicopter or car hold LT to look.
 
-Requires VISE for single-player Windows x64. Tested with VODKA build 1.0.2.1 and VISE 1.2.1. Install SprintJumpMantle.asi in plugins and restart. Ctrl+F9 toggles the mod. Story missions pause overrides by default. Existing 2.x settings are preserved.
+Requires VISE for single-player Windows x64. For VODKA or Tequila with build 1.0.2.1. Tested with VISE 1.2.1 and 1.2.2. Install SprintJumpMantle.asi in plugins and restart. Ctrl+F9 toggles the mod. Story missions pause overrides by default. Existing 2.x settings are preserved.
 
 ## Known limitations
 

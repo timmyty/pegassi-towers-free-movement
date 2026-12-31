@@ -1,4 +1,4 @@
-// SprintJumpMantle 2.2.0, local source reconstruction based on v1.3.0.
+// SprintJumpMantle 2.2.1, local source reconstruction based on v1.3.0.
 // Single-player VODKA 1.0.2.1 and VISE 0.8.0. Build using build.cmd or build.sh.
 // See README.md for compatibility and build instructions.
 #define NOMINMAX
@@ -139,7 +139,7 @@ bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... arg
 
 void write_default_ini(const wchar_t* path){
     if(FILE* f=_wfopen(path,L"w")){
-        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.2.0 (VISE)
+        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.2.1 (VISE)
 ; Read at game start.
 [General]
 Enabled = 1
@@ -988,23 +988,23 @@ void script_frame() {
     }
 }
 
+void say(const char* text){if(hostApi&&hostApi->log)hostApi->log(hostApi->ctx,VISE_LOG_INFO,view(text));}
 bool start_game(){
     vise_target_image_info_v1 image{};
     image.size=sizeof image;
     auto known=(uintptr_t)GetModuleHandleW(kModule);
     if(hostApi->target_image && hostApi->target_image(hostApi->ctx,&image)==VISE_OK){
         if(!image.base_address || image.image_size < 0xABBEEF0ull){
-
+            say("SprintJumpMantle off: VISE reports an unexpected game image");
             initialized=true;
             return false;
         }
-        if(known && known!=image.base_address){initialized=true;return false;}
         g_base=image.base_address;
     }else g_base=known;
     if(!g_base)return false;
     if (memcmp((void*)(g_base + RVA_ENTITY_TO_PTR), kEntToPtr, 5) || memcmp((void*)(g_base + RVA_COMP33), kComp33, 6) ||
         memcmp((void*)(g_base + RVA_SETTINGS_USE), kSettingsUse, 8)) {
-
+        say("SprintJumpMantle off: the game code is not the one it was made for (another build, or changed by another mod)");
         return 0;
     }
     instanceGuard=CreateMutexW(nullptr,FALSE,L"Local\\VIFreeMove");
@@ -1028,7 +1028,11 @@ bool start_game(){
     install_zone_hook();
     install_z66_hook();
     g_ready = true;
-
+    {
+        wchar_t exe[MAX_PATH]{};GetModuleFileNameW(nullptr,exe,MAX_PATH);
+        const wchar_t* name=wcsrchr(exe,L'\\');char line[160];
+        snprintf(line,sizeof line,"SprintJumpMantle active on %ls",name?name+1:exe);say(line);
+    }
     return true;
 }
 
@@ -1076,7 +1080,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
     if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
     if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
-    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.2.0"),view("timmyty")};
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.2.1"),view("timmyty")};
     // Acquire the gameplay guard only after matching the title.
     hostApi=host;
     auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
@@ -1087,6 +1091,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     InitializeCriticalSection(&rulesLock);
     GetModuleFileNameW(g_self,g_dir,MAX_PATH);
     wchar_t* slash=wcsrchr(g_dir,L'\\');if(slash)slash[1]=0;
+    // VISE can run a copy from plugins\\.vise-hot; the settings the player edits are one folder up.
+    {const size_t n=wcslen(g_dir);if(n>11&&!_wcsicmp(g_dir+n-11,L"\\.vise-hot\\"))g_dir[n-10]=0;}
     load_config();
     // Capture restrictions applied during loading, before the first playable frame.
     registerRules();
@@ -1094,7 +1100,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
        host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
     if((g_notifyOn||(g_weaponsOn&&vehicleMode)) && host->register_hud && host->unregister_hud &&
        host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
-    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.2.0 initialized for VISE"));
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.2.1 initialized for VISE"));
     return VISE_OK;
 }
 

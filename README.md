@@ -1,14 +1,14 @@
-# SprintJumpMantle 2.2.0
+# SprintJumpMantle 2.2.1
 ## Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
 Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
 
 ### Install
 
-For single-player Windows x64, tested with VODKA game build 1.0.2.1 and the VISE 1.2.1 bundle. VISE is required. An "Outdated VISE" watermark comes from VISE itself: replace the VISE files next to vodka.exe with the current bundle. ViceHook, BBC Mods and DiveLight are optional.
+For single-player Windows x64, on VODKA or Tequila with game build 1.0.2.1. Tested on VODKA with VISE 1.2.1 and 1.2.2. Tequila support is new in 2.2.1. VISE is required. An "Outdated VISE" watermark comes from VISE itself: replace the VISE files next to the runner with the current bundle. ViceHook, BBC Mods and DiveLight are optional.
 
 1. Close the game. Back up your current ASI and INI. Disable duplicate copies of SprintJumpMantle and standalone versions of FreeAlways or GearLight.
-2. Extract the release ZIP into the game runner directory containing vodka.exe. The plugin belongs in `plugins/SprintJumpMantle.asi`.
+2. Extract the release ZIP into the game runner directory containing `vodka.exe` or `tequila.exe`. The plugin belongs in `plugins/SprintJumpMantle.asi`.
 3. Launch normally. A fresh installation creates `plugins/SprintJumpMantle.ini`. Updates preserve existing 2.x settings. Restart the game after changing settings. Avoid hot reload.
 
 ### Controls

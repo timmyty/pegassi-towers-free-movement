@@ -26,6 +26,14 @@ ReadPad* padSlot(HMODULE module){
     }
     return nullptr;
 }
+// The runner's exe, or the library that holds its code in the native versions of Tequila and VODKA.
+inline ReadPad* runnerPadSlot(){
+    for(const wchar_t* part:{(const wchar_t*)nullptr,L"tequila_native.dll",L"hustler_game.dll"}){
+        HMODULE m=GetModuleHandleW(part);
+        if(ReadPad* s=m?padSlot(m):nullptr)return s;
+    }
+    return nullptr;
+}
 struct PilotFire {
     struct V{float x=0,y=0,z=0;};
     static inline std::atomic<ULONGLONG> mark{0};   // aiming mark shown until
@@ -56,7 +64,7 @@ struct PilotFire {
 #ifdef SJM_TEST_PAD
         return testPad;
 #endif
-        static ReadPad* slot=padSlot(GetModuleHandleW(nullptr));
+        static ReadPad* slot=runnerPadSlot();
         static auto direct=[](){auto d=GetModuleHandleW(L"xinput1_4.dll");
             return d?reinterpret_cast<ReadPad>(GetProcAddress(d,"XInputGetState")):nullptr;}();
         const ReadPad get=slot&&*slot?*slot:direct;

@@ -254,7 +254,7 @@ void attach(){
         static constexpr uint8_t i[]={0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0,1,0,0,0x4c,0x89,0xc7};
         items=hook(0x3071b70,(void*)&item,&itemOrig,i,sizeof i,itemId);
     }
-    char s[96];snprintf(s,sizeof s,"2.2.0 seat support: weapons %s, items %s, cigars %s",guns?"ready":"off",items?"ready":"off",cigars?"ready":"off");
+    char s[96];snprintf(s,sizeof s,"2.2.1 seat support: weapons %s, items %s, cigars %s",guns?"ready":"off",items?"ready":"off",cigars?"ready":"off");
     write(s);
 }
 void detach(){
