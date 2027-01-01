@@ -1,11 +1,11 @@
-# SprintJumpMantle 2.2.1
+# SprintJumpMantle 2.2.2
 ## Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
-Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
+Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse and the 919 and Delights clubs. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
 
 ### Install
 
-For single-player Windows x64, on VODKA or Tequila with game build 1.0.2.1. Tested on VODKA with VISE 1.2.1 and 1.2.2. Tequila support is new in 2.2.1. VISE is required. An "Outdated VISE" watermark comes from VISE itself: replace the VISE files next to the runner with the current bundle. ViceHook, BBC Mods and DiveLight are optional.
+For single-player Windows x64, on VODKA or Tequila with game build 1.0.2.1. Tested on VODKA with VISE 1.2.1 and 1.2.2. VISE is required. An "Outdated VISE" watermark comes from VISE itself: replace the VISE files next to the runner with the current bundle. ViceHook, BBC Mods and DiveLight are optional.
 
 1. Close the game. Back up your current ASI and INI. Disable duplicate copies of SprintJumpMantle and standalone versions of FreeAlways or GearLight.
 2. Extract the release ZIP into the game runner directory containing `vodka.exe` or `tequila.exe`. The plugin belongs in `plugins/SprintJumpMantle.asi`.
@@ -53,8 +53,13 @@ Older configuration files can contain LogRules. The release ignores that setting
 - Smoking in planes and helicopters, cigars included.
 - Taking out a longarm or the binoculars under a parachute shows which button does what.
 
+- 2.2.1: Tequila support.
+- 2.2.2: Jumping and climbing inside the 919 and Delights clubs, tables, counters and railings included.
+
 ### Coverage and limitations
 
+- Clubs: jumping and climbing were tested in 919 and Delights. They use the game's own moves, so he still needs room above him. A lamp or low ceiling can stop a jump.
+- Story missions keep their own pace. With `Missions = 1` the mod stays active in them, but it does not make you faster where a mission slows you down.
 - Swimming tests covered a pistol, two longarms, the underwater weapon, binoculars, a handheld flashlight, body armor and a parachute. The fishing rod can be equipped while swimming. Casting is disabled.
 - Hat and sunglasses icons and Put On worked with the tested first-slot items. Other styles may need one put-on and removal on land for that session. Different characters and outfits still need coverage.
 - Seats: pilot, driver, passenger and motorcycle use were tested in a limited number of vehicles. Shots only leave a helicopter where nothing of it is in the way: the mark turns red and the gun does not fire otherwise.

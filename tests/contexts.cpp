@@ -53,6 +53,43 @@ vise_status_t VISE_CALL fake(void*,uint64_t h,vise_native_ctx_v1* c){
     return VISE_OK;
 }
 }
+namespace {
+        struct Club{
+            static inline bool inside=true,layout=true,car=false,control=true,takesButton=true,air=false,pressed=false;static inline int sends=0,tasks=0,clears=0,pushes=0,works=1,blocks=0,frees=0;static inline bool tag=true,dancer=true;static inline uint64_t target=0,building=5;
+            static vise_status_t VISE_CALL call(void*,uint64_t h,vise_native_ctx_v1* c){
+                c->return_count=1;c->returns[0]=0;
+                if(h==0x376d4aec811acee7ull){assert(c->arg_count==3&&c->args[2]==507);c->returns[0]=inside;}
+                else if(h==0xe2da35f466854298ull)c->returns[0]=car;
+                else assert(h!=0xbf3072e0cffae89eull&&h!=0x2d3ac8f409fe9a1eull);   // misnamed, and one that writes through a pointer
+                if(0){}
+                else if(h==0x6a8da5b50c5de432ull){assert(c->args[1]==0xd9d0e1c0u);c->returns[0]=pressed&&!layout;}
+                else if(h==0xff5f4068312543a6ull)c->returns[0]=air;
+                else if(h==0x045c4fa1175da798ull){assert(c->arg_count==3&&c->args[0]==0&&c->args[1]==0xd9d0e1c0u&&c->args[2]==0x3f800000u);++sends;air|=takesButton;}
+                else if(h==0xfb1f984ef51bf79eull){assert(c->arg_count==3);if(++tasks==works)air=true;}
+                else if(h==0x2e3c18bc20c353dbull){assert(c->arg_count==3&&c->args[2]==0x92b621aeu);c->returns[0]=tag;}
+                else if(h==0xecd17734bc92760cull){assert(c->arg_count==3&&c->args[2]==0x92b621aeu);tag=false;}
+                else if(h==0x27306b56b7fa2d4eull){c->return_count=2;c->returns[0]=0x3f8000003f800000ull;c->returns[1]=0x40400000u;}
+                else if(h==0x91692e90e3664484ull){assert(c->arg_count==4&&!c->args[2]&&c->args[3]==0x40400000u);++pushes;}
+                else if(h==0xb0a8f2350d769a2full){assert(c->arg_count==6&&c->args[2]==0xd827c3dbu&&!c->args[3]&&!c->args[4]&&!c->args[5]);++clears;c->returns[0]=1;}
+                else if(h==0xa89b909e4be89767ull)c->returns[0]=building;
+                else if(h==0xcb597bc119fc3bceull){assert(c->arg_count==3&&c->args[2]==0x92b621aeu);tag=true;}
+                return VISE_OK;
+            }
+        };
+}
+namespace {
+struct Slow{
+    static inline bool capped=true,layout=true,sent=false;static inline float value=.4f;static inline int clears=0,sets=0,sends=0;static inline unsigned put=0;
+    static vise_status_t VISE_CALL call(void*,uint64_t h,vise_native_ctx_v1* c){
+        c->return_count=1;c->returns[0]=0;
+        if(h==Pace::clearCap){++clears;Pace::testOn=false;}
+        else if(h==0xbd882d146bfe0d2dull)++sets;
+        else if(h==0x6a8da5b50c5de432ull){assert(c->args[1]==0x8ffc75d6u);c->returns[0]=!layout||sent;}
+        else if(h==0x045c4fa1175da798ull){assert(c->args[1]==0x8ffc75d6u&&c->args[2]==0x3f800000u);++sends;sent=true;}
+        return VISE_OK;
+    }
+};
+}
 int main(){
     contexts::Scope::quick=contexts::Scope::slow=0;
     setvbuf(stdout,nullptr,_IONBF,0);
@@ -1036,4 +1073,94 @@ int main(){
     puts("Separate item interaction records passed");
     puts("Independent pistol and longarm cache tests passed");
     puts("Context controls, permission ownership and submerged timer tests passed");
+    {
+        auto saved=hostApi;static vise_host_api_v1 sim;sim=*hostApi;sim.invoke_native=Club::call;hostApi=&sim;
+        ULONGLONG t=1000;
+        Club::inside=true;assert(ClubJump::club({1,2}));                                // marked by its script
+        Club::inside=false;assert(ClubJump::club({1,2}));                               // mark lost, same building
+        Club::building=6;assert(!ClubJump::club({1,2}));Club::building=0;assert(!ClubJump::club({1,2}));
+        assert(!Club::sends&&!Club::tasks&&!Club::clears&&!Club::pushes);               // asking changes nothing
+        hostApi=saved;
+        {   // reasons to refuse in the clubs: out of the way only there, only for the player, only while a press waits
+            static uint8_t in[0x500],ped[0x100],input[0x40];static bool other=false;static int calls=0;static unsigned c=0;
+            auto& m=*(uint16_t*)(in+0x410);auto& w=*(uint32_t*)(in+0x41c);auto& press=*(uint32_t*)(in+0x420);auto& skip=in[0x443];
+            *(uintptr_t*)(in+0x450)=(uintptr_t)ped;*(uint32_t*)(ped+0x9c)=77;
+            jumpMark::questions=[](uintptr_t,uintptr_t,uint32_t){return c;};
+            jumpMark::game=[](uintptr_t i,uintptr_t)->uint64_t{++calls;return !other&&(*(uint16_t*)(i+0x410)&0x190)!=0x100&&(*(uint32_t*)(i+0x41c)&0x18000)
+                &&(!(c&4)||(*(uint8_t*)(i+0x443)&0x10))&&!(c&~4u);};
+            const auto h=g_playerHandle.load();const bool act=g_active.load();g_playerHandle=77;g_active=true;
+            auto ask=[&](uint16_t v,uint32_t ww,unsigned cc){m=v;w=ww;c=cc;press=5;skip=1;calls=0;const bool y=jumpMark::decide((uintptr_t)in,(uintptr_t)input)&0xff;assert(skip==1);return y;};
+            jumpMark::inClub=false;assert(!ask(0x100,0,0)&&m==0x100&&!w&&calls==1);
+            jumpMark::inClub=true;
+            assert(ask(0,0x10000,0)&&calls==1);assert(ask(0x100,0x10000,0)&&!m);assert(ask(0,0,0)&&calls==2);
+            assert(ask(0x100,0,4));assert(ask(0x100,0,8));assert(ask(0,0,12));
+            for(unsigned stop:{16u,32u,64u,128u}){assert(!ask(0x100,0,stop)&&m==0x100&&!w);assert(!ask(0,0,stop|8));}
+            other=true;assert(!ask(0x100,0,0)&&m==0x100&&!w);other=false;
+            m=0x100;w=0;c=0;press=0;calls=0;assert(!(jumpMark::decide((uintptr_t)in,(uintptr_t)input)&0xff)&&calls==1);     // no press
+            g_active=false;assert(!ask(0x100,0,0)&&calls==1);g_active=true;g_playerHandle=78;assert(!ask(0x100,0,0)&&calls==1);
+            g_playerHandle=h;g_active=act;jumpMark::inClub=false;jumpMark::questions=jumpMark::ask;
+        }
+        {   // the climb: areas out of the way in the clubs only, the real bytes patched and put back
+            const auto h=g_playerHandle.load();const bool act=g_active.load();const auto base=g_base;g_playerHandle=77;g_active=true;
+            static bool in=true;clubClimb::area=[](uint32_t,uintptr_t,uint8_t)->uint64_t{return in;};
+            jumpMark::inClub=false;assert(clubClimb::areaHook(77,0,0)&0xff);
+            jumpMark::inClub=true;assert(!(clubClimb::areaHook(77,0,0)&0xff)&&(clubClimb::areaHook(78,0,0)&0xff));
+            g_active=false;assert(clubClimb::areaHook(77,0,0)&0xff);g_active=true;in=false;assert(!(clubClimb::areaHook(77,0,0)&0xff));
+            // a stand-in decision: same first 17 bytes, asks both questions, yes only if both say no
+            auto* m=(uint8_t*)VirtualAlloc(nullptr,0x5A00000,MEM_RESERVE,PAGE_EXECUTE_READWRITE);
+            for(uintptr_t r:{uintptr_t(0x40DF000),uintptr_t(0x5414000),uintptr_t(0x18FA000),uintptr_t(0x2FDF000),uintptr_t(0x1C1B000),uintptr_t(0x590B000),uintptr_t(0x3A2C000),uintptr_t(0x3A2A000),uintptr_t(0x1BB5000)})assert(VirtualAlloc(m+r,0x1000,MEM_COMMIT,PAGE_EXECUTE_READWRITE));
+            g_base=(uintptr_t)m;uint8_t* f=m+clubClimb::decision;memset(f,0x90,0x400);
+            memcpy(f,clubClimb::head,17);const uint8_t mid[]={0xF6,0xC1,0x00,0x48,0x89,0xCE,0x31,0xDB};memcpy(f+16,mid,8);                 // test cl,0; mov rsi,rcx; xor ebx,ebx
+            for(auto s:clubClimb::sites){uint8_t* p=m+s;if(s==0x18FACA0||s==0x2FDFC98){const uint8_t alone[]={0x48,0x83,0xEC,0x28,0xB9,77,0,0,0};memcpy(p-9,alone,9);const uint8_t out[]={0x48,0x83,0xC4,0x28,0xC3};memcpy(p+5,out,5);*p=0xE8;const int32_t rel=int32_t(clubClimb::areaTest-s-5);memcpy(p+1,&rel,4);continue;}const uint8_t arg[]={0xB9,77,0,0,0};memcpy(p-5,arg,5);*p=0xE8;const int32_t rel=int32_t(clubClimb::areaTest-s-5);memcpy(p+1,&rel,4);p[5]=0x00;p[6]=0xC3;}   // mov ecx,77; call; add bl,al
+            const uint8_t end[]={0x84,0xDB,0x0F,0x94,0xC0,0xC5,0xF8,0x28,0x74,0x24,0x70,0x48,0x81,0xC4,0x80,0,0,0,0x5B,0x5F,0x5E,0xC3};memcpy(m+clubClimb::sites[1]+7,end,sizeof end);
+            const uint8_t yes[]={0xB0,1,0xC3};memcpy(m+clubClimb::areaTest,yes,3);
+            static uint8_t before[0x400];memcpy(before,f,0x400);const uintptr_t pairs[4][2]={{clubClimb::keepSite,clubClimb::keepTest},{clubClimb::surfaceSites[0],clubClimb::surfaceTest},{clubClimb::surfaceSites[1],clubClimb::surfaceTest},{clubClimb::wayKeepSite,clubClimb::keepTest}};for(auto& q:pairs){m[q[0]]=0xE8;const int32_t d=int32_t(q[1]-q[0]-5);memcpy(m+q[0]+1,&d,4);}
+            static uint8_t ped[0x100];static uintptr_t intent[0x100],found[0x40];*(uintptr_t*)((char*)intent+0x450)=(uintptr_t)ped;*(uint32_t*)(ped+0x9c)=77;*(uint16_t*)((char*)intent+0x410)=1;
+            auto call=(clubClimb::Decide)f;assert(!(call((uintptr_t)intent,(uintptr_t)found)&0xff));
+            const int n=g_nPatches;using Plain=uint64_t(*)();auto scan=(Plain)(m+0x18FACA0-9),leap=(Plain)(m+0x2FDFC98-9);assert((scan()&0xff)&&(leap()&0xff));
+            assert(clubClimb::install()&&g_nPatches==n+9&&!clubClimb::goes(clubClimb::keepSite,clubClimb::keepTest));assert(!(scan()&0xff)&&!(leap()&0xff));
+            clubClimb::asked=0;clubClimb::yes=0;clubClimb::seen=0;
+            assert(call((uintptr_t)intent,(uintptr_t)found)&0xff);assert(clubClimb::asked==1&&clubClimb::yes==1&&clubClimb::seen==1);
+            jumpMark::inClub=false;assert(!(call((uintptr_t)intent,(uintptr_t)found)&0xff));assert((scan()&0xff)&&(leap()&0xff));
+            for(;g_nPatches>n;){auto& q=g_patches[--g_nPatches];memcpy(q.at,q.orig,q.n);}
+            assert(!memcmp(before,f,0x400)&&clubClimb::goes(clubClimb::keepSite,clubClimb::keepTest)&&clubClimb::goes(clubClimb::surfaceSites[0],clubClimb::surfaceTest)&&clubClimb::goes(clubClimb::surfaceSites[1],clubClimb::surfaceTest)&&clubClimb::goes(clubClimb::wayKeepSite,clubClimb::keepTest));m[clubClimb::sites[0]]=0;assert(!clubClimb::install());VirtualFree(m,0,MEM_RELEASE);
+            g_base=base;g_playerHandle=h;g_active=act;
+            puts("PASS: club climb areas, patched and restored");
+        }
+        {   // surfaces kept for the player in clubs when they are objects
+            const auto h=g_playerHandle.load();const bool act=g_active.load();const auto base=g_base,pp=g_playerPed.load();g_playerHandle=77;g_active=true;
+            static uint8_t ped[0x100],ent[0x100],hit[0x40];static uintptr_t scan[0x200];*(uint32_t*)(ped+0x9c)=77;*(uintptr_t*)((char*)scan+0x828)=(uintptr_t)ped;
+            static bool yes=false;clubClimb::keep=[](uintptr_t,uintptr_t)->uint64_t{return yes;};static bool some=true;clubClimb::entity=[](uint32_t)->uintptr_t{return some?(uintptr_t)ent:0;};
+            auto ask=[&](int kind){ent[0x30]=uint8_t(kind);return clubClimb::keepHook((uintptr_t)scan,(uintptr_t)hit)&0xff;};
+            jumpMark::inClub=false;assert(!ask(4));jumpMark::inClub=true;assert(ask(4)&&!ask(3)&&!ask(2));some=false;assert(!ask(4));some=true;
+            *(uint32_t*)(ped+0x9c)=78;assert(!ask(4));*(uint32_t*)(ped+0x9c)=77;yes=true;assert(ask(3));
+            {using namespace clubClimb;static bool ok=false;surfaceOf=[](uintptr_t,uintptr_t,uint8_t f)->uint64_t{assert(f==1);return ok;};some=true;
+            auto sf=[&](int kind){ent[0x30]=uint8_t(kind);return surfaceHook((uintptr_t)scan,(uintptr_t)hit,1)&0xff;};
+            assert(sf(4)&&!sf(3)&&!sf(2)&&!sf(0));
+            some=false;assert(!sf(4));some=true;jumpMark::inClub=false;assert(!sf(4));jumpMark::inClub=true;*(uint32_t*)(ped+0x9c)=78;assert(!sf(4));*(uint32_t*)(ped+0x9c)=77;
+            ok=true;assert(sf(3));jumpMark::inClub=false;}
+            g_base=base;g_playerPed=pp;g_playerHandle=h;g_active=act;
+            puts("PASS: club climb objects kept all the way");
+        }
+        puts("PASS: clubs recognised, also after their script drops its mark");
+    }
+    {
+        auto saved=hostApi;static vise_host_api_v1 sim;sim=*hostApi;sim.invoke_native=Slow::call;hostApi=&sim;
+        const gear::Entity e{1,2};Pace q;ULONGLONG t=1000;
+        Pace::testOn=true;Pace::testCap=.4f;
+        q.tick(e,true,true,false,0,t);assert(Slow::clears==1&&q.have);
+        for(int i=0;i<30;i++)q.tick(e,true,true,true,1,t+=16);
+        assert(Slow::sends>20&&Slow::clears==1);                            // held: sent every tick, not only once
+        q.tick(e,true,true,true,.1f,t+=16);const int s0=Slow::sends;
+        for(int i=0;i<30;i++)q.tick(e,true,true,true,.1f,t+=16);
+        assert(Slow::sends==s0);                                            // standing still: A is for prompts
+        Slow::layout=false;t+=500;for(int i=0;i<30;i++)q.tick(e,true,true,true,1,t+=16);
+        assert(Slow::sends==s0);Slow::layout=true;Slow::sent=false;         // the game sees sprint by itself
+        for(int i=0;i<30;i++)q.tick(e,true,false,true,1,t+=16);
+        assert(Slow::sends==s0);
+        q.tick(e,false,false,false,0,t+=16);assert(Slow::sets==0&&!q.have);  // off: hands off, never slows him down
+        Pace::testOn=true;q.tick(e,false,false,true,1,t+=16);assert(Slow::clears==1&&Slow::sends==s0);
+        Pace::testOn=false;hostApi=saved;
+        puts("PASS: mission clubs pace lifted, sprint passed on only while running");
+    }
 }

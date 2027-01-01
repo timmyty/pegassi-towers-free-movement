@@ -1,7 +1,7 @@
 // Firing from a helicopter's or plane's pilot seat. The game has no aiming animation there, so its own
 // aiming never starts. _SHOOT_TRIGGER_AT_COORDS (4BDE9F0) pulls the trigger of the weapon in hand and
 // does not look at the seat: same gun, sound, flash and bullet. Shots go to the middle of the view.
-struct Pad{WORD buttons=0;BYTE rt=0,lt=0;float rx=0,ry=0,ly=0;};
+struct Pad{WORD buttons=0;BYTE rt=0,lt=0;float rx=0,ry=0,ly=0,lx=0;};
 #ifdef SJM_TEST_PAD
 Pad testPad;
 const float* testView=nullptr;
@@ -76,7 +76,7 @@ struct PilotFire {
             if(get(i,&s)!=ERROR_SUCCESS){retry[i]=now+2000;continue;}
             p.buttons|=s.Gamepad.wButtons;p.rt=std::max(p.rt,s.Gamepad.bRightTrigger);p.lt=std::max(p.lt,s.Gamepad.bLeftTrigger);
             auto most=[](float& a,SHORT v){const float f=v/32767.f;if(fabsf(f)>fabsf(a))a=f;};
-            most(p.rx,s.Gamepad.sThumbRX);most(p.ry,s.Gamepad.sThumbRY);most(p.ly,s.Gamepad.sThumbLY);
+            most(p.rx,s.Gamepad.sThumbRX);most(p.ry,s.Gamepad.sThumbRY);most(p.ly,s.Gamepad.sThumbLY);most(p.lx,s.Gamepad.sThumbLX);
         }
         return p;
     }

@@ -1,4 +1,4 @@
-// SprintJumpMantle 2.2.1, local source reconstruction based on v1.3.0.
+// SprintJumpMantle 2.2.2, local source reconstruction based on v1.3.0.
 // Single-player VODKA 1.0.2.1 and VISE 0.8.0. Build using build.cmd or build.sh.
 // See README.md for compatibility and build instructions.
 #define NOMINMAX
@@ -107,9 +107,9 @@ void VISE_CALL render(void*,const vise_draw_api_v1* draw){
 }
 // ---- patch registry: original bytes of every site we patch, restored on unload ----------------
 struct Patch { uint8_t* at; uint8_t orig[24]; size_t n; };
-Patch g_patches[32]; int g_nPatches = 0;
+Patch g_patches[80]; int g_nPatches = 0;
 void save_orig(uint8_t* at, size_t n) {
-    if (g_nPatches < 32 && n <= 24) { g_patches[g_nPatches].at = at; memcpy(g_patches[g_nPatches].orig, at, n); g_patches[g_nPatches].n = n; ++g_nPatches; }
+    if (g_nPatches < 80 && n <= 24) { g_patches[g_nPatches].at = at; memcpy(g_patches[g_nPatches].orig, at, n); g_patches[g_nPatches].n = n; ++g_nPatches; }
 }
 void restore_all_patches() {
     for (int i = g_nPatches - 1; i >= 0; --i) {
@@ -139,7 +139,7 @@ bool invoke(vise_native_ctx_v1& call,uint64_t hash,unsigned required,Args... arg
 
 void write_default_ini(const wchar_t* path){
     if(FILE* f=_wfopen(path,L"w")){
-        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.2.1 (VISE)
+        fputs(R"INI(; SprintJumpMantle.ini - Sprint, Jump, Mantle, Weapons, Gear Everywhere 2.2.2 (VISE)
 ; Read at game start.
 [General]
 Enabled = 1
@@ -523,6 +523,8 @@ bool install_apply_hook() {
 
     return true;
 }
+#include "JumpMark.inl"
+#include "ClubClimb.inl"
 // ---- rebuild hook ---------------------------------------------------------------------------
 extern "C" void rebuild_fix(uintptr_t rec) {
     if (rec && rec == g_playerRec.load(std::memory_order_relaxed) && g_active.load(std::memory_order_relaxed)) {
@@ -928,6 +930,11 @@ void toggle_movement(bool in,uintptr_t rec,bool allowed=true){
     if(restore.handle)undo_movement(restore,rec,player_comp(0x2c),player_comp(0x22));
 }
 #include "Contexts.inl"
+#include "JumpGate.inl"
+#include "ClubJump.inl"
+#include "Pace.inl"
+#include "Buttons.inl"
+#include "JumpLog.inl"
 Story lastStory=Story::Unknown;
 void script_frame() {
     static bool lastIn=false;
@@ -959,6 +966,29 @@ void script_frame() {
         contexts::spawn.update(have?current:gear::Entity{});
         contexts::update(have?current:gear::Entity{});
         if(have)apply_default_tuning();
+        {
+            DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+            const bool front=pid==GetCurrentProcessId();
+            auto key=[front](int k){return front&&(GetAsyncKeyState(k)&0x8000)!=0;};
+            const auto who=have?current:gear::Entity{};
+            const bool on=g_active.load()&&controls,free=on&&!contexts::wheel::previous;
+            const auto now=GetTickCount64();
+            Buttons pad;pad.read(now);
+            const float stick=std::max(pad.stick,key('W')||key('A')||key('S')||key('D')?1.f:0.f);
+            const bool space=key(VK_SPACE),asked=who.valid()&&JumpLog::on(ClubJump::jump);
+            // Jump and sprint sit on different buttons in the game's control presets. A counts as jump once the
+            // game has taken it as one; until then it is sprint. L3 runs until the stick is let go.
+            static bool jumpOnA=false,running=false;
+            const bool a=pad.has(XINPUT_GAMEPAD_A),xb=pad.has(XINPUT_GAMEPAD_X);
+            if(asked&&a!=xb)jumpOnA=a;
+            const bool x=jumpOnA?a:xb;
+            if(pad.has(XINPUT_GAMEPAD_LEFT_THUMB))running=true;else if(stick<.3f)running=false;
+            // Clubs only, and not during a story mission: the pace and the moves are the mission's to set.
+            const bool inClub=who.valid()&&ClubJump::club(who)&&story!=Story::Mission;
+            jumpMark::inClub=on&&inClub;
+            pace.tick(who,on&&inClub,free&&inClub,running||(a&&!jumpOnA)||key(VK_SHIFT)||(who.valid()&&JumpLog::on(Pace::sprint)),stick,now);
+            if(have)jumpLog.tick(current,p,pad,space,story,now,stick);
+        }
         if (g_active.load()) {   // scripted walk-speed cap on the player's motion data (comp44 +0x1628 on, +0x162C m/s)
             uintptr_t c44 = player_comp(0x2C);
             if (c44 && *(volatile uint8_t*)(c44 + 0x1628)) {
@@ -1021,6 +1051,8 @@ bool start_game(){
     install_rebuild_hook();
     install_apply_hook();
     install_profile_hook();
+    jumpMark::install();
+    clubClimb::install();
     check_gates();
     load_bypass();
     install_it_hook();
@@ -1080,7 +1112,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     if(!vise_host_compatible(host))return VISE_ERR_ABI_MISMATCH;
     if(!info || !host->register_tick || !host->unregister_tick)return VISE_ERR_INVALID_ARG;
     if(hostApi)return VISE_ERR_ALREADY_REGISTERED;
-    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.2.1"),view("timmyty")};
+    *info={sizeof(*info),VISE_ABI_MAJOR,VISE_ABI_MINOR,view("SprintJumpMantle"),view("2.2.2"),view("timmyty")};
     // Acquire the gameplay guard only after matching the title.
     hostApi=host;
     auto status=host->register_tick(host->ctx,tick,nullptr,&tickId);
@@ -1100,7 +1132,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
        host->register_key(host->ctx,on_key,nullptr,&keyId)!=VISE_OK)keyId={};
     if((g_notifyOn||(g_weaponsOn&&vehicleMode)) && host->register_hud && host->unregister_hud &&
        host->register_hud(host->ctx,render,nullptr,&hudId)!=VISE_OK)hudId={};
-    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.2.1 initialized for VISE"));
+    if(host->log)host->log(host->ctx,VISE_LOG_INFO,view("SprintJumpMantle 2.2.2 initialized for VISE"));
     return VISE_OK;
 }
 

@@ -1,8 +1,10 @@
-# SprintJumpMantle 2.2.1 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
+# SprintJumpMantle 2.2.2 | Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
 Unlock sprinting, jumping, mantling, weapons and gear at the safehouse and in other restricted areas. Use the original LB wheel to show or hide your parachute and body armor, manage wearables, and select owned weapons.
 
-New since 2.1.0: take out and fire pistols and longarms as a pilot, driver, motorcycle rider and under an open parachute. Scopes and binoculars use the game's own views there. Tag people and vehicles through binoculars from any seat and in the water. Helicopters hover while you aim.
+New in 2.2.2: jump and climb inside the 919 and Delights clubs, onto tables, counters and railings too.
+
+Since 2.2.0: take out and fire pistols and longarms as a pilot, driver, motorcycle rider and under an open parachute. Scopes and binoculars use the game's own views there. Tag people and vehicles through binoculars from any seat and in the water. Helicopters hover while you aim.
 
 Under a parachute RB fires and L3 looks through the scope. In a helicopter or car hold LT to look.
 
