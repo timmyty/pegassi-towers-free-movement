@@ -81,7 +81,3 @@ Check more accessory variants and characters, longarm reloads, vehicle seats, ai
 Open an x64 Visual Studio developer prompt with MSVC and the Windows SDK. Run `build.cmd` from the source directory. It runs offline gameplay tests and produces `build/SprintJumpMantle.asi`. Run `tests/host.ps1 -HostExe <path-to-vise-sdk-host.exe>` in PowerShell for INI and plugin lifecycle checks. The SDK header and its license are in `sdk/`.
 
 Based on timmyty/pegassi-towers-free-movement v1.3.0 and the reconstructed 2.0.0 implementation. Wheel layout and wardrobe integration references include fxceless/bbc-mods. See LICENSE for terms.
-
-
-Temp Code ViceMods
-VM-WLXBMP
