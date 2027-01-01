@@ -1,7 +1,7 @@
 # SprintJumpMantle 2.2.2
 ## Sprint, Jump, Mantle, Weapons, Gear Everywhere
 
-Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse and the 919 and Delights clubs. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
+Sprint, jump and climb over obstacles in restricted areas, including the Pegassi Towers lobby and penthouse, clubs and bars. Use the original LB wheel to select owned weapons and manage gear such as parachutes, body armor and bandanas.
 
 ### Install
 
@@ -21,6 +21,7 @@ For single-player Windows x64, on VODKA or Tequila with game build 1.0.2.1. Test
 - **Motorcycle:** pistols fire with RB while riding. Longarms need a standstill and fire with RT.
 - **Zoom:** D-pad up and down or the left stick (not under a parachute or while driving), R3 for scopes with two steps.
 - **Binoculars in a seat or in the water:** D-pad right tags the person or vehicle you are looking at.
+- **Clubs:** with the mod on, the buttons work as they do outdoors, so you grab people instead of dancing. To dance, turn it off with **Ctrl+F9**. A note says so, with your key, each time you enter a club.
 - The HUD shows enable, disable and mission status. The release has no position shortcut or prop previews. VISE can still record plugin initialization.
 
 ### Settings
@@ -54,11 +55,11 @@ Older configuration files can contain LogRules. The release ignores that setting
 - Taking out a longarm or the binoculars under a parachute shows which button does what.
 
 - 2.2.1: Tequila support.
-- 2.2.2: Jumping and climbing inside the 919 and Delights clubs, tables, counters and railings included.
+- 2.2.2: Jumping and climbing inside clubs, tables, counters and railings included, and a note on how to turn the mod off to dance.
 
 ### Coverage and limitations
 
-- Clubs: jumping and climbing were tested in 919 and Delights. They use the game's own moves, so he still needs room above him. A lamp or low ceiling can stop a jump.
+- Clubs: tested in 919, Delights and The Vault, and in the Rusty Anchor bar. Jumping and climbing use the game's own moves, so he still needs room above him. A lamp or low ceiling can stop a jump.
 - Story missions keep their own pace. With `Missions = 1` the mod stays active in them, but it does not make you faster where a mission slows you down.
 - Swimming tests covered a pistol, two longarms, the underwater weapon, binoculars, a handheld flashlight, body armor and a parachute. The fishing rod can be equipped while swimming. Casting is disabled.
 - Hat and sunglasses icons and Put On worked with the tested first-slot items. Other styles may need one put-on and removal on land for that session. Different characters and outfits still need coverage.

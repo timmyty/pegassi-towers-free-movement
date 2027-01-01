@@ -120,11 +120,11 @@ void restore_all_patches() {
     }
     g_nPatches = 0;
 }
-void notify(const char* s){
+void notify(const char* s,ULONGLONG atLeast=0){
     if(!g_notifyOn)return;
     AcquireSRWLockExclusive(&hudLock);
     snprintf(message,sizeof message,"%s",s);
-    expiry=GetTickCount64()+notificationMs;
+    expiry=GetTickCount64()+std::max(notificationMs,atLeast);
     ReleaseSRWLockExclusive(&hudLock);
 }
 
@@ -932,6 +932,7 @@ void toggle_movement(bool in,uintptr_t rec,bool allowed=true){
 #include "Contexts.inl"
 #include "JumpGate.inl"
 #include "ClubJump.inl"
+#include "ClubNotice.inl"
 #include "Pace.inl"
 #include "Buttons.inl"
 #include "JumpLog.inl"
@@ -986,6 +987,7 @@ void script_frame() {
             // Clubs only, and not during a story mission: the pace and the moves are the mission's to set.
             const bool inClub=who.valid()&&ClubJump::club(who)&&story!=Story::Mission;
             jumpMark::inClub=on&&inClub;
+            clubNotice.tick(inClub,g_active.load(),now);
             pace.tick(who,on&&inClub,free&&inClub,running||(a&&!jumpOnA)||key(VK_SHIFT)||(who.valid()&&JumpLog::on(Pace::sprint)),stick,now);
             if(have)jumpLog.tick(current,p,pad,space,story,now,stick);
         }

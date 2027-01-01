@@ -2,7 +2,7 @@
 
 Unlock sprinting, jumping, mantling, weapons and gear at the safehouse and in other restricted areas. Use the original LB wheel to show or hide your parachute and body armor, manage wearables, and select owned weapons.
 
-New in 2.2.2: jump and climb inside the 919 and Delights clubs, onto tables, counters and railings too.
+New in 2.2.2: jump and climb inside clubs, onto tables, counters and railings too. To dance, turn the mod off with Ctrl+F9: a note reminds you when you enter a club.
 
 Since 2.2.0: take out and fire pistols and longarms as a pilot, driver, motorcycle rider and under an open parachute. Scopes and binoculars use the game's own views there. Tag people and vehicles through binoculars from any seat and in the water. Helicopters hover while you aim.
 

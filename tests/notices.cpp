@@ -15,4 +15,19 @@ int main(){
  LoadLibraryA("ViceHook.dll");nr=0;const auto t0=GetTickCount64();notify("hello");
  assert(expiry>=t0+2000&&expiry<=GetTickCount64()+2000);render(nullptr,&d);assert(nr==2);
  puts("PASS drawn by the mod itself for 2 seconds, ViceHook unused");
+ {   // the club note: once a visit, with the key that is set, never while the mod is off
+  char t[96];auto is=[&](int key,const char* w){ClubNotice::text(key,t,sizeof t);return strstr(t,w)!=nullptr;};
+  assert(is(VK_F9,"Ctrl + F9 turns SprintJumpMantle off")&&is(0x30,"Ctrl + 0 turns")&&is('K',"Ctrl + K ")&&is(VK_NUMPAD5,"Ctrl + Num 5 ")&&strlen(t)<80);
+  ClubNotice q;ULONGLONG n=100000;int told=0;
+  auto stay=[&](bool in,bool on,int ms){for(int i=0;i<ms;i+=16){message[0]=0;q.tick(in,on,n+=16);told+=message[0]!=0;}};
+  stay(true,true,1000);assert(!told);stay(true,true,60000);assert(told==1);
+  stay(false,true,5000);stay(true,true,60000);assert(told==1);                       // out for a moment
+  stay(false,true,25000);stay(true,true,5000);assert(told==2);                       // a new visit
+  n+=60000;stay(true,true,5000);assert(told==3);                                     // the game slept in between
+  stay(false,true,25000);stay(true,false,5000);stay(true,true,5000);assert(told==3); // off when he came in
+  stay(false,true,25000);const int key=g_toggleKey;g_toggleKey=0;stay(true,true,5000);assert(told==3);g_toggleKey=key;
+  const auto a=GetTickCount64();notify("x",7000);assert(expiry>=a+7000);notify("x");assert(expiry<a+3000);
+  g_notifyOn=false;stay(false,true,25000);stay(true,true,5000);assert(told==3);g_notifyOn=true;
+  puts("PASS club note once a visit, right key, silent when off");
+ }
 }
